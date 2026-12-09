@@ -1,0 +1,338 @@
+--==================================================
+-- TOTO HUB - FLY
+--==================================================
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+--==================================================
+-- SETTINGS
+--==================================================
+
+local SPEED = 60
+local MIN_SPEED = 10
+local MAX_SPEED = 300
+local SPEED_STEP = 10
+
+-- Blue theme
+local COLOR_BG = Color3.fromRGB(10, 25, 60)
+local COLOR_MAIN = Color3.fromRGB(30, 130, 255)
+local COLOR_DARK = Color3.fromRGB(20, 60, 140)
+local COLOR_LIGHT = Color3.fromRGB(150, 205, 255)
+
+--==================================================
+-- STATE
+--==================================================
+
+local flying = false
+local bodyVelocity
+local bodyGyro
+local flyConnection
+
+--==================================================
+-- GUI HELPERS
+--==================================================
+
+local function create(class, props, parent)
+	local obj = Instance.new(class)
+	for key, value in pairs(props) do
+		obj[key] = value
+	end
+	obj.Parent = parent
+	return obj
+end
+
+local function style(obj, radius)
+	create("UICorner", { CornerRadius = UDim.new(0, radius) }, obj)
+	create("UIStroke", { Color = COLOR_LIGHT, Thickness = 1.5 }, obj)
+end
+
+--==================================================
+-- GUI (fixed position, not draggable)
+--==================================================
+
+local old = playerGui:FindFirstChild("TotoHub")
+if old then
+	old:Destroy()
+end
+
+local gui = create("ScreenGui", {
+	Name = "TotoHub",
+	ResetOnSpawn = false,
+}, playerGui)
+
+-- Button to show / hide the panel
+local toggleGuiButton = create("TextButton", {
+	Name = "ToggleGui",
+	Size = UDim2.fromOffset(44, 44),
+	Position = UDim2.new(0, 10, 0.5, -22),
+	BackgroundColor3 = COLOR_MAIN,
+	TextColor3 = Color3.new(1, 1, 1),
+	Font = Enum.Font.GothamBold,
+	TextScaled = true,
+	Text = "T",
+}, gui)
+style(toggleGuiButton, 22)
+
+-- Main panel
+local panel = create("Frame", {
+	Name = "Panel",
+	Size = UDim2.fromOffset(190, 140),
+	Position = UDim2.new(0, 64, 0.5, -70),
+	BackgroundColor3 = COLOR_BG,
+	BackgroundTransparency = 0.1,
+}, gui)
+style(panel, 12)
+
+create("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 30),
+	BackgroundTransparency = 1,
+	TextColor3 = COLOR_LIGHT,
+	Font = Enum.Font.GothamBold,
+	TextScaled = true,
+	Text = "TOTO HUB",
+}, panel)
+
+local flyButton = create("TextButton", {
+	Name = "FlyButton",
+	Size = UDim2.fromOffset(170, 40),
+	Position = UDim2.fromOffset(10, 38),
+	BackgroundColor3 = COLOR_MAIN,
+	TextColor3 = Color3.new(1, 1, 1),
+	Font = Enum.Font.GothamBold,
+	TextScaled = true,
+	Text = "FLY",
+}, panel)
+style(flyButton, 10)
+
+local minusButton = create("TextButton", {
+	Name = "SpeedDown",
+	Size = UDim2.fromOffset(40, 40),
+	Position = UDim2.fromOffset(10, 90),
+	BackgroundColor3 = COLOR_DARK,
+	TextColor3 = Color3.new(1, 1, 1),
+	Font = Enum.Font.GothamBold,
+	TextScaled = true,
+	Text = "-",
+}, panel)
+style(minusButton, 10)
+
+local speedLabel = create("TextLabel", {
+	Name = "SpeedLabel",
+	Size = UDim2.fromOffset(70, 40),
+	Position = UDim2.fromOffset(60, 90),
+	BackgroundTransparency = 1,
+	TextColor3 = Color3.new(1, 1, 1),
+	Font = Enum.Font.GothamBold,
+	TextScaled = true,
+	Text = tostring(SPEED),
+}, panel)
+
+local plusButton = create("TextButton", {
+	Name = "SpeedUp",
+	Size = UDim2.fromOffset(40, 40),
+	Position = UDim2.fromOffset(140, 90),
+	BackgroundColor3 = COLOR_DARK,
+	TextColor3 = Color3.new(1, 1, 1),
+	Font = Enum.Font.GothamBold,
+	TextScaled = true,
+	Text = "+",
+}, panel)
+style(plusButton, 10)
+
+--==================================================
+-- FLY
+--==================================================
+
+local function stopFly()
+	if not flying then
+		return
+	end
+
+	flying = false
+
+	if flyConnection then
+		flyConnection:Disconnect()
+		flyConnection = nil
+	end
+
+	if bodyVelocity then
+		bodyVelocity:Destroy()
+		bodyVelocity = nil
+	end
+
+	if bodyGyro then
+		bodyGyro:Destroy()
+		bodyGyro = nil
+	end
+
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		humanoid.PlatformStand = false
+	end
+
+	flyButton.Text = "FLY"
+	flyButton.BackgroundColor3 = COLOR_MAIN
+end
+
+local function startFly()
+	if flying then
+		return
+	end
+
+	local character = player.Character
+	if not character then
+		return
+	end
+
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not root then
+		return
+	end
+
+	flying = true
+	humanoid.PlatformStand = true
+
+	bodyVelocity = create("BodyVelocity", {
+		Name = "FlyVelocity",
+		MaxForce = Vector3.new(math.huge, math.huge, math.huge),
+		Velocity = Vector3.zero,
+	}, root)
+
+	bodyGyro = create("BodyGyro", {
+		Name = "FlyGyro",
+		MaxTorque = Vector3.new(math.huge, math.huge, math.huge),
+		P = 9000,
+		D = 500,
+		CFrame = workspace.CurrentCamera.CFrame,
+	}, root)
+
+	flyConnection = RunService.RenderStepped:Connect(function()
+		if not flying or not root.Parent then
+			return
+		end
+
+		local camera = workspace.CurrentCamera
+		local direction = Vector3.zero
+
+		-- Mobile joystick
+		local moveDirection = humanoid.MoveDirection
+		if moveDirection.Magnitude > 0 then
+			local look = camera.CFrame.LookVector
+			local flatLook = Vector3.new(look.X, 0, look.Z)
+			if flatLook.Magnitude > 0 then
+				flatLook = flatLook.Unit
+			end
+
+			local right = camera.CFrame.RightVector
+			local flatRight = Vector3.new(right.X, 0, right.Z)
+			if flatRight.Magnitude > 0 then
+				flatRight = flatRight.Unit
+			end
+
+			direction = look * moveDirection:Dot(flatLook) + flatRight * moveDirection:Dot(flatRight)
+		end
+
+		-- PC keyboard
+		if not UserInputService:GetFocusedTextBox() then
+			if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+				direction += camera.CFrame.LookVector
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+				direction -= camera.CFrame.LookVector
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+				direction -= camera.CFrame.RightVector
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+				direction += camera.CFrame.RightVector
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+				direction += Vector3.yAxis
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then
+				direction -= Vector3.yAxis
+			end
+		end
+
+		if direction.Magnitude > 0 then
+			bodyVelocity.Velocity = direction.Unit * SPEED
+		else
+			bodyVelocity.Velocity = Vector3.zero
+		end
+
+		bodyGyro.CFrame = camera.CFrame
+	end)
+
+	flyButton.Text = "STOP"
+	flyButton.BackgroundColor3 = COLOR_DARK
+end
+
+local function toggleFly()
+	if flying then
+		stopFly()
+	else
+		startFly()
+	end
+end
+
+--==================================================
+-- SPEED
+--==================================================
+
+local function changeSpeed(amount)
+	SPEED = math.clamp(SPEED + amount, MIN_SPEED, MAX_SPEED)
+	speedLabel.Text = tostring(SPEED)
+end
+
+--==================================================
+-- BUTTON EVENTS
+--==================================================
+
+flyButton.Activated:Connect(toggleFly)
+
+plusButton.Activated:Connect(function()
+	changeSpeed(SPEED_STEP)
+end)
+
+minusButton.Activated:Connect(function()
+	changeSpeed(-SPEED_STEP)
+end)
+
+toggleGuiButton.Activated:Connect(function()
+	panel.Visible = not panel.Visible
+end)
+
+-- Press E on PC to toggle fly
+UserInputService.InputBegan:Connect(function(input, processed)
+	if processed or UserInputService:GetFocusedTextBox() then
+		return
+	end
+
+	if input.KeyCode == Enum.KeyCode.E then
+		toggleFly()
+	end
+end)
+
+--==================================================
+-- CHARACTER
+--==================================================
+
+local function onCharacter(character)
+	stopFly()
+
+	local humanoid = character:WaitForChild("Humanoid")
+	humanoid.Died:Connect(stopFly)
+end
+
+player.CharacterAdded:Connect(onCharacter)
+
+if player.Character then
+	onCharacter(player.Character)
+end
