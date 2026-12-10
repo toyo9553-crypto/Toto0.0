@@ -1,0 +1,836 @@
+--==================================================
+-- TOTO V.0.1 - MUSIC
+-- หน้าต่างเมนู: แถบซ้ายเลือกฟังก์ชัน / แถบบนชื่อ+เวอร์ชัน
+--==================================================
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local SoundService = game:GetService("SoundService")
+local HttpService = game:GetService("HttpService")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+--==================================================
+-- SETTINGS
+--==================================================
+
+local TITLE = "TOTO V.0.1"
+local FONT = Enum.Font.SourceSansBold
+
+local WINDOW_SIZE = Vector2.new(480, 270)
+local WINDOW_SIZE_MAX = Vector2.new(580, 310)
+local TOPBAR_HEIGHT = 30
+
+-- เพลงที่สั้นกว่าหรือเท่ากับค่านี้ (วินาที) จะไม่แสดงในผลค้นหา
+local MIN_SONG_SECONDS = 60
+
+local MIN_VOLUME = 0
+local MAX_VOLUME = 10
+local VOLUME_STEP = 0.5
+
+-- Blue theme
+local COLOR_BG = Color3.fromRGB(10, 25, 60)
+local COLOR_PANEL = Color3.fromRGB(16, 38, 88)
+local COLOR_MAIN = Color3.fromRGB(30, 130, 255)
+local COLOR_DARK = Color3.fromRGB(20, 60, 140)
+local COLOR_LIGHT = Color3.fromRGB(150, 205, 255)
+local COLOR_CLOSE = Color3.fromRGB(200, 60, 70)
+local COLOR_WHITE = Color3.new(1, 1, 1)
+
+--==================================================
+-- STATE
+--==================================================
+
+local locked = true
+local minimized = false
+local maximized = false
+local looped = false
+local volume = 2
+local playToken = 0
+local onlyRealSongs = true
+
+-- ชื่อที่มีคำเหล่านี้ถือว่าเป็นเสียงเอฟเฟกต์/เสียงมั่ว ไม่ใช่เพลง
+local BLOCKED_WORDS = {
+	"sfx", "sound effect", "noise", "scream", "earrape", "ear rape",
+	"jumpscare", "fart", "bruh", "loud", "glitch", "static",
+}
+
+--==================================================
+-- HELPERS
+--==================================================
+
+local function create(class, props, parent)
+	local obj = Instance.new(class)
+	for key, value in pairs(props) do
+		obj[key] = value
+	end
+	obj.Parent = parent
+	return obj
+end
+
+local function style(obj, radius, withStroke)
+	create("UICorner", { CornerRadius = UDim.new(0, radius) }, obj)
+	if withStroke then
+		create("UIStroke", { Color = COLOR_LIGHT, Thickness = 1.5 }, obj)
+	end
+end
+
+local function makeButton(parent, text, size, position, color)
+	local button = create("TextButton", {
+		Size = size,
+		Position = position,
+		BackgroundColor3 = color or COLOR_DARK,
+		TextColor3 = COLOR_WHITE,
+		Font = FONT,
+		TextScaled = true,
+		Text = text,
+		AutoButtonColor = true,
+	}, parent)
+	style(button, 8, false)
+	return button
+end
+
+local function makeLabel(parent, text, size, position, alignment)
+	return create("TextLabel", {
+		Size = size,
+		Position = position,
+		BackgroundTransparency = 1,
+		TextColor3 = COLOR_WHITE,
+		Font = FONT,
+		TextScaled = true,
+		TextXAlignment = alignment or Enum.TextXAlignment.Center,
+		Text = text,
+	}, parent)
+end
+
+local function makeTextBox(parent, placeholder, size, position)
+	local box = create("TextBox", {
+		Size = size,
+		Position = position,
+		BackgroundColor3 = COLOR_DARK,
+		TextColor3 = COLOR_WHITE,
+		PlaceholderText = placeholder,
+		PlaceholderColor3 = COLOR_LIGHT,
+		Font = FONT,
+		TextScaled = true,
+		ClearTextOnFocus = false,
+		Text = "",
+	}, parent)
+	style(box, 8, false)
+	return box
+end
+
+--==================================================
+-- SOUND
+--==================================================
+
+local oldSound = SoundService:FindFirstChild("TotoHubSound")
+if oldSound then
+	oldSound:Destroy()
+end
+
+local sound = create("Sound", {
+	Name = "TotoHubSound",
+	Volume = volume,
+	Looped = looped,
+}, SoundService)
+
+--==================================================
+-- GUI
+--==================================================
+
+local old = playerGui:FindFirstChild("TotoHubMusic")
+if old then
+	old:Destroy()
+end
+
+local gui = create("ScreenGui", {
+	Name = "TotoHubMusic",
+	ResetOnSpawn = false,
+}, playerGui)
+
+-- Button to show / hide the window
+local toggleGuiButton = create("TextButton", {
+	Name = "ToggleGui",
+	Size = UDim2.fromOffset(44, 44),
+	Position = UDim2.new(0, 10, 0.5, -22),
+	BackgroundColor3 = COLOR_MAIN,
+	TextColor3 = COLOR_WHITE,
+	Font = Enum.Font.GothamBold,
+	TextScaled = true,
+	Text = "T",
+}, gui)
+style(toggleGuiButton, 22, true)
+
+-- Window
+local window = create("Frame", {
+	Name = "Window",
+	Size = UDim2.fromOffset(WINDOW_SIZE.X, WINDOW_SIZE.Y),
+	Position = UDim2.new(0.5, -WINDOW_SIZE.X / 2, 0.5, -WINDOW_SIZE.Y / 2),
+	BackgroundColor3 = COLOR_BG,
+	BackgroundTransparency = 0.05,
+	ClipsDescendants = true,
+}, gui)
+style(window, 12, true)
+
+-- Top bar: name + version, buttons on the right
+local topbar = create("Frame", {
+	Name = "Topbar",
+	Size = UDim2.new(1, 0, 0, TOPBAR_HEIGHT),
+	BackgroundColor3 = COLOR_PANEL,
+}, window)
+
+makeLabel(topbar, TITLE, UDim2.new(0.5, 0, 0, 22), UDim2.fromOffset(10, 4), Enum.TextXAlignment.Left)
+
+local closeButton = makeButton(topbar, "X", UDim2.fromOffset(28, 22), UDim2.new(1, -34, 0, 4), COLOR_CLOSE)
+local maxButton = makeButton(topbar, "[]", UDim2.fromOffset(28, 22), UDim2.new(1, -66, 0, 4), COLOR_DARK)
+local minButton = makeButton(topbar, "-", UDim2.fromOffset(28, 22), UDim2.new(1, -98, 0, 4), COLOR_DARK)
+
+-- Body (sidebar + pages)
+local body = create("Frame", {
+	Name = "Body",
+	Size = UDim2.new(1, 0, 1, -TOPBAR_HEIGHT),
+	Position = UDim2.fromOffset(0, TOPBAR_HEIGHT),
+	BackgroundTransparency = 1,
+}, window)
+
+local sidebar = create("Frame", {
+	Name = "Sidebar",
+	Size = UDim2.new(0, 92, 1, -12),
+	Position = UDim2.fromOffset(6, 6),
+	BackgroundColor3 = COLOR_PANEL,
+}, body)
+style(sidebar, 10, false)
+
+local pages = create("Frame", {
+	Name = "Pages",
+	Size = UDim2.new(1, -110, 1, -12),
+	Position = UDim2.fromOffset(104, 6),
+	BackgroundTransparency = 1,
+}, body)
+
+local menuMusic = makeButton(sidebar, "เพลง", UDim2.new(1, -12, 0, 36), UDim2.fromOffset(6, 8), COLOR_MAIN)
+local menuSettings = makeButton(sidebar, "ตั้งค่า", UDim2.new(1, -12, 0, 36), UDim2.fromOffset(6, 50), COLOR_DARK)
+
+local musicPage = create("Frame", {
+	Name = "MusicPage",
+	Size = UDim2.new(1, 0, 1, 0),
+	BackgroundTransparency = 1,
+}, pages)
+
+local settingsPage = create("Frame", {
+	Name = "SettingsPage",
+	Size = UDim2.new(1, 0, 1, 0),
+	BackgroundTransparency = 1,
+	Visible = false,
+}, pages)
+
+--==================================================
+-- MUSIC PAGE: tabs + status bar
+--==================================================
+
+local tabSearch = makeButton(musicPage, "ค้นหา ID เพลง", UDim2.new(0.5, -3, 0, 28), UDim2.fromOffset(0, 0), COLOR_MAIN)
+local tabPlay = makeButton(musicPage, "เล่นด้วย ID", UDim2.new(0.5, -3, 0, 28), UDim2.new(0.5, 3, 0, 0), COLOR_DARK)
+
+local searchView = create("Frame", {
+	Name = "SearchView",
+	Size = UDim2.new(1, 0, 1, -86),
+	Position = UDim2.fromOffset(0, 34),
+	BackgroundTransparency = 1,
+}, musicPage)
+
+local playView = create("Frame", {
+	Name = "PlayView",
+	Size = UDim2.new(1, 0, 1, -86),
+	Position = UDim2.fromOffset(0, 34),
+	BackgroundTransparency = 1,
+	Visible = false,
+}, musicPage)
+
+-- Now-playing bar (like a music app): progress line + status + pause/stop
+local statusBar = create("Frame", {
+	Name = "StatusBar",
+	Size = UDim2.new(1, 0, 0, 44),
+	Position = UDim2.new(0, 0, 1, -44),
+	BackgroundColor3 = COLOR_PANEL,
+}, musicPage)
+style(statusBar, 8, false)
+
+local progressTrack = create("Frame", {
+	Name = "ProgressTrack",
+	Size = UDim2.new(1, -16, 0, 4),
+	Position = UDim2.fromOffset(8, 6),
+	BackgroundColor3 = COLOR_DARK,
+	BorderSizePixel = 0,
+}, statusBar)
+style(progressTrack, 2, false)
+
+local progressFill = create("Frame", {
+	Name = "ProgressFill",
+	Size = UDim2.new(0, 0, 1, 0),
+	BackgroundColor3 = COLOR_MAIN,
+	BorderSizePixel = 0,
+}, progressTrack)
+style(progressFill, 2, false)
+
+local statusLabel = makeLabel(statusBar, "พร้อมใช้งาน", UDim2.new(1, -136, 0, 24), UDim2.fromOffset(8, 14), Enum.TextXAlignment.Left)
+statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+local pauseButton = makeButton(statusBar, "พัก", UDim2.fromOffset(56, 26), UDim2.new(1, -124, 0, 12), COLOR_MAIN)
+local stopButton = makeButton(statusBar, "หยุด", UDim2.fromOffset(56, 26), UDim2.new(1, -62, 0, 12), COLOR_CLOSE)
+
+RunService.Heartbeat:Connect(function()
+	if sound.TimeLength > 0 then
+		progressFill.Size = UDim2.new(math.clamp(sound.TimePosition / sound.TimeLength, 0, 1), 0, 1, 0)
+	else
+		progressFill.Size = UDim2.new(0, 0, 1, 0)
+	end
+end)
+
+local function setStatus(text)
+	statusLabel.Text = text
+end
+
+--==================================================
+-- PLAY BY ID VIEW
+--==================================================
+
+makeLabel(playView, "ใส่ ID เพลง", UDim2.new(1, 0, 0, 18), UDim2.fromOffset(0, 0), Enum.TextXAlignment.Left)
+
+local idBox = makeTextBox(playView, "เช่น 1837879082", UDim2.new(1, -70, 0, 34), UDim2.fromOffset(0, 22))
+local playIdButton = makeButton(playView, "เล่น", UDim2.fromOffset(64, 34), UDim2.new(1, -64, 0, 22), COLOR_MAIN)
+
+makeLabel(playView, "ความดัง", UDim2.new(1, 0, 0, 18), UDim2.fromOffset(0, 66), Enum.TextXAlignment.Left)
+
+local volDownButton = makeButton(playView, "-", UDim2.fromOffset(40, 34), UDim2.fromOffset(0, 88), COLOR_DARK)
+local volLabel = makeLabel(playView, tostring(volume), UDim2.new(1, -92, 0, 34), UDim2.fromOffset(46, 88))
+local volUpButton = makeButton(playView, "+", UDim2.fromOffset(40, 34), UDim2.new(1, -40, 0, 88), COLOR_DARK)
+
+local loopButton = makeButton(playView, "วนซ้ำ: ปิด", UDim2.new(1, 0, 0, 34), UDim2.fromOffset(0, 130), COLOR_DARK)
+
+--==================================================
+-- PLAY FUNCTIONS
+--==================================================
+
+local function parseId(text)
+	local digits = tostring(text):match("%d+")
+	return digits and tonumber(digits)
+end
+
+local function playId(id, name)
+	if not id then
+		setStatus("ID ไม่ถูกต้อง")
+		return
+	end
+
+	local label = name or tostring(id)
+
+	sound:Stop()
+	sound.SoundId = "rbxassetid://" .. id
+	sound.Volume = volume
+	sound.Looped = looped
+	sound:Play()
+	pauseButton.Text = "พัก"
+
+	playToken += 1
+	local token = playToken
+	setStatus("กำลังโหลด: " .. label)
+
+	task.delay(4, function()
+		if token ~= playToken then
+			return
+		end
+
+		if sound.IsPlaying and sound.TimeLength > 0 then
+			setStatus("กำลังเล่น: " .. label)
+		else
+			setStatus("เล่นไม่ได้ (ID อาจถูกจำกัดสิทธิ์)")
+		end
+	end)
+end
+
+local function stopSound()
+	playToken += 1
+	sound:Stop()
+	pauseButton.Text = "พัก"
+	setStatus("หยุดเล่นแล้ว")
+end
+
+local function setVolume(amount)
+	volume = math.clamp(volume + amount, MIN_VOLUME, MAX_VOLUME)
+	sound.Volume = volume
+	volLabel.Text = tostring(volume)
+end
+
+playIdButton.Activated:Connect(function()
+	playId(parseId(idBox.Text))
+end)
+
+stopButton.Activated:Connect(stopSound)
+
+pauseButton.Activated:Connect(function()
+	if sound.IsPaused then
+		sound:Resume()
+		pauseButton.Text = "พัก"
+	elseif sound.IsPlaying then
+		sound:Pause()
+		pauseButton.Text = "เล่นต่อ"
+	end
+end)
+
+volUpButton.Activated:Connect(function()
+	setVolume(VOLUME_STEP)
+end)
+
+volDownButton.Activated:Connect(function()
+	setVolume(-VOLUME_STEP)
+end)
+
+loopButton.Activated:Connect(function()
+	looped = not looped
+	sound.Looped = looped
+	loopButton.Text = looped and "วนซ้ำ: เปิด" or "วนซ้ำ: ปิด"
+	loopButton.BackgroundColor3 = looped and COLOR_MAIN or COLOR_DARK
+end)
+
+--==================================================
+-- SEARCH VIEW
+--==================================================
+
+local searchBox = makeTextBox(searchView, "พิมพ์ชื่อเพลง...", UDim2.new(1, -70, 0, 30), UDim2.fromOffset(0, 0))
+local searchButton = makeButton(searchView, "ค้นหา", UDim2.fromOffset(64, 30), UDim2.new(1, -64, 0, 0), COLOR_MAIN)
+
+local filterButton = makeButton(searchView, "เฉพาะเพลงจริง: เปิด", UDim2.new(1, 0, 0, 24), UDim2.fromOffset(0, 34), COLOR_MAIN)
+
+local results = create("ScrollingFrame", {
+	Name = "Results",
+	Size = UDim2.new(1, 0, 1, -64),
+	Position = UDim2.fromOffset(0, 64),
+	BackgroundColor3 = COLOR_PANEL,
+	BorderSizePixel = 0,
+	ScrollBarThickness = 4,
+	CanvasSize = UDim2.new(0, 0, 0, 0),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y,
+}, searchView)
+style(results, 8, false)
+
+create("UIListLayout", {
+	Padding = UDim.new(0, 4),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+}, results)
+
+create("UIPadding", {
+	PaddingTop = UDim.new(0, 4),
+	PaddingBottom = UDim.new(0, 4),
+	PaddingLeft = UDim.new(0, 4),
+	PaddingRight = UDim.new(0, 4),
+}, results)
+
+local function clearResults()
+	for _, child in ipairs(results:GetChildren()) do
+		if child:IsA("Frame") then
+			child:Destroy()
+		end
+	end
+end
+
+local function copyId(id)
+	local setClip = setclipboard or toclipboard
+	if setClip then
+		pcall(setClip, tostring(id))
+		setStatus("คัดลอก ID แล้ว: " .. id)
+	else
+		idBox.Text = tostring(id)
+		setStatus("คัดลอกไม่ได้ ใส่ ID ในช่อง 'เล่นด้วย ID' แล้ว")
+	end
+end
+
+local function formatTime(seconds)
+	seconds = math.floor(tonumber(seconds) or 0)
+	return string.format("%d:%02d", seconds // 60, seconds % 60)
+end
+
+-- info = { name, artist, duration }
+local function addResult(id, info)
+	local row = create("TextButton", {
+		Size = UDim2.new(1, -8, 0, 56),
+		BackgroundColor3 = COLOR_DARK,
+		Text = "",
+		AutoButtonColor = true,
+	}, results)
+	style(row, 8, false)
+
+	-- Cover image (may stay empty for some audio)
+	local cover = create("ImageLabel", {
+		Size = UDim2.fromOffset(44, 44),
+		Position = UDim2.fromOffset(6, 6),
+		BackgroundColor3 = COLOR_PANEL,
+		Image = "rbxthumb://type=Asset&id=" .. id .. "&w=150&h=150",
+	}, row)
+	style(cover, 6, false)
+
+	local nameLabel = makeLabel(row, info.name, UDim2.new(1, -172, 0, 24), UDim2.fromOffset(56, 5), Enum.TextXAlignment.Left)
+	nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+	local subtitle = info.artist
+	if info.duration then
+		subtitle = subtitle .. "  •  " .. formatTime(info.duration)
+	end
+
+	local subLabel = makeLabel(row, subtitle, UDim2.new(1, -172, 0, 18), UDim2.fromOffset(56, 31), Enum.TextXAlignment.Left)
+	subLabel.TextColor3 = COLOR_LIGHT
+	subLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+	local playButton = makeButton(row, "เล่น", UDim2.fromOffset(48, 30), UDim2.new(1, -112, 0.5, -15), COLOR_MAIN)
+	local copyButton = makeButton(row, "คัดลอก", UDim2.fromOffset(52, 30), UDim2.new(1, -58, 0.5, -15), COLOR_PANEL)
+
+	-- Tap anywhere on the row (or the play button) to play
+	row.Activated:Connect(function()
+		playId(id, info.name)
+	end)
+
+	playButton.Activated:Connect(function()
+		playId(id, info.name)
+	end)
+
+	copyButton.Activated:Connect(function()
+		copyId(id)
+	end)
+end
+
+-- Get a web page. Needs an executor that can make HTTP requests.
+local function httpGet(url)
+	local ok, response = pcall(function()
+		return game:HttpGet(url)
+	end)
+	if ok and response then
+		return response
+	end
+
+	local requestFunction = (syn and syn.request) or request or http_request
+	if requestFunction then
+		local ok2, res = pcall(requestFunction, { Url = url, Method = "GET" })
+		if ok2 and res and res.Body then
+			return res.Body
+		end
+	end
+
+	return nil
+end
+
+local function decode(text)
+	local ok, data = pcall(function()
+		return HttpService:JSONDecode(text)
+	end)
+	return ok and data or nil
+end
+
+-- เช็คว่าเป็นเพลงจริงไหม: ต้องมีชื่อศิลปินในข้อมูลเสียง และชื่อไม่มีคำเสียงเอฟเฟกต์
+local function looksLikeSong(info)
+	if not onlyRealSongs then
+		return true
+	end
+
+	if not info.hasArtist then
+		return false
+	end
+
+	local lowerName = string.lower(info.name or "")
+	for _, word in ipairs(BLOCKED_WORDS) do
+		if string.find(lowerName, word, 1, true) then
+			return false
+		end
+	end
+
+	return true
+end
+
+local searching = false
+
+local function search(keyword)
+	if searching then
+		return
+	end
+
+	keyword = keyword:gsub("^%s+", ""):gsub("%s+$", "")
+	if keyword == "" then
+		setStatus("พิมพ์ชื่อเพลงก่อน")
+		return
+	end
+
+	searching = true
+	clearResults()
+	setStatus("กำลังค้นหา...")
+
+	task.spawn(function()
+		local searchUrl = "https://apis.roblox.com/toolbox-service/v1/marketplace/3?num=50&keyword="
+			.. HttpService:UrlEncode(keyword)
+
+		local body = httpGet(searchUrl)
+		local data = body and decode(body)
+
+		if not data or not data.data or #data.data == 0 then
+			setStatus(body and "ไม่พบเพลง" or "ค้นหาไม่ได้ (ตัวรันสคริปต์ไม่รองรับ HTTP)")
+			searching = false
+			return
+		end
+
+		local ids = {}
+		for _, item in ipairs(data.data) do
+			table.insert(ids, item.id)
+		end
+
+		-- Get song name, artist, duration
+		local infos = {}
+		local detailsBody = httpGet(
+			"https://apis.roblox.com/toolbox-service/v1/items/details?assetIds=" .. table.concat(ids, ",")
+		)
+		local details = detailsBody and decode(detailsBody)
+		if details and details.data then
+			for _, item in ipairs(details.data) do
+				local asset = item.asset
+				if asset and asset.id then
+					local audio = asset.audioDetails or {}
+					local artist = audio.artist
+					if not artist or artist == "" then
+						artist = item.creator and item.creator.name or "ไม่ทราบศิลปิน"
+					end
+
+					infos[asset.id] = {
+						name = asset.name or audio.title or ("เพลง " .. asset.id),
+						artist = artist,
+						duration = audio.durationSeconds,
+						hasArtist = audio.artist ~= nil and audio.artist ~= "",
+					}
+				end
+			end
+		end
+
+		local shown = 0
+		local hidden = 0
+
+		for _, id in ipairs(ids) do
+			local info = infos[id] or { name = "เพลง " .. id, artist = "ไม่ทราบศิลปิน" }
+			local duration = tonumber(info.duration)
+
+			-- ตัดเพลงสั้น และเสียงที่ไม่ใช่เพลงออก (ถ้าไม่รู้ความยาว จะยังแสดงไว้)
+			if (duration and duration <= MIN_SONG_SECONDS) or not looksLikeSong(info) then
+				hidden += 1
+			else
+				addResult(id, info)
+				shown += 1
+			end
+		end
+
+		if shown == 0 then
+			if onlyRealSongs then
+				setStatus("ไม่พบเพลงจริง ลองปิด 'เฉพาะเพลงจริง' ดู")
+			else
+				setStatus("ไม่พบเพลงที่ยาวเกิน 1 นาที")
+			end
+		else
+			setStatus("พบ " .. shown .. " เพลง (ซ่อนเพลงสั้น " .. hidden .. ")")
+		end
+		searching = false
+	end)
+end
+
+searchButton.Activated:Connect(function()
+	search(searchBox.Text)
+end)
+
+filterButton.Activated:Connect(function()
+	onlyRealSongs = not onlyRealSongs
+	filterButton.Text = onlyRealSongs and "เฉพาะเพลงจริง: เปิด" or "เฉพาะเพลงจริง: ปิด"
+	filterButton.BackgroundColor3 = onlyRealSongs and COLOR_MAIN or COLOR_DARK
+
+	-- ค้นหาใหม่ด้วยคำเดิมทันที
+	if searchBox.Text ~= "" then
+		search(searchBox.Text)
+	end
+end)
+
+searchBox.FocusLost:Connect(function(enterPressed)
+	if enterPressed then
+		search(searchBox.Text)
+	end
+end)
+
+--==================================================
+-- TABS (inside music page)
+--==================================================
+
+local function showTab(name)
+	local isSearch = name == "search"
+	searchView.Visible = isSearch
+	playView.Visible = not isSearch
+	tabSearch.BackgroundColor3 = isSearch and COLOR_MAIN or COLOR_DARK
+	tabPlay.BackgroundColor3 = isSearch and COLOR_DARK or COLOR_MAIN
+end
+
+tabSearch.Activated:Connect(function()
+	showTab("search")
+end)
+
+tabPlay.Activated:Connect(function()
+	showTab("play")
+end)
+
+--==================================================
+-- SETTINGS PAGE
+--==================================================
+
+makeLabel(settingsPage, "ตั้งค่า", UDim2.new(1, 0, 0, 26), UDim2.fromOffset(0, 0), Enum.TextXAlignment.Left)
+
+local lockButton = makeButton(settingsPage, "ล็อกตำแหน่ง: เปิด", UDim2.new(1, 0, 0, 36), UDim2.fromOffset(0, 34), COLOR_DARK)
+
+local hint = makeLabel(
+	settingsPage,
+	"ปิดล็อกเพื่อลากย้ายหน้าต่างและปุ่ม T",
+	UDim2.new(1, 0, 0, 20),
+	UDim2.fromOffset(0, 76),
+	Enum.TextXAlignment.Left
+)
+hint.TextColor3 = COLOR_LIGHT
+
+lockButton.Activated:Connect(function()
+	locked = not locked
+	lockButton.Text = locked and "ล็อกตำแหน่ง: เปิด" or "ล็อกตำแหน่ง: ปิด"
+	lockButton.BackgroundColor3 = locked and COLOR_DARK or COLOR_MAIN
+end)
+
+--==================================================
+-- SIDEBAR (page switching)
+--==================================================
+
+local function showPage(name)
+	local isMusic = name == "music"
+	musicPage.Visible = isMusic
+	settingsPage.Visible = not isMusic
+	menuMusic.BackgroundColor3 = isMusic and COLOR_MAIN or COLOR_DARK
+	menuSettings.BackgroundColor3 = isMusic and COLOR_DARK or COLOR_MAIN
+end
+
+menuMusic.Activated:Connect(function()
+	showPage("music")
+end)
+
+menuSettings.Activated:Connect(function()
+	showPage("settings")
+end)
+
+--==================================================
+-- WINDOW BUTTONS
+--==================================================
+
+local function updateWindowSize()
+	local size = maximized and WINDOW_SIZE_MAX or WINDOW_SIZE
+
+	if minimized then
+		window.Size = UDim2.fromOffset(size.X, TOPBAR_HEIGHT)
+	else
+		window.Size = UDim2.fromOffset(size.X, size.Y)
+	end
+
+	body.Visible = not minimized
+end
+
+minButton.Activated:Connect(function()
+	minimized = not minimized
+	updateWindowSize()
+end)
+
+maxButton.Activated:Connect(function()
+	maximized = not maximized
+	minimized = false
+	updateWindowSize()
+end)
+
+-- Close = hide window (press T to open again)
+closeButton.Activated:Connect(function()
+	window.Visible = false
+end)
+
+--==================================================
+-- LOCK / DRAG
+--==================================================
+
+local DRAG_DISTANCE = 8
+
+-- Drag "target" by pressing on "handle". Works only when unlocked.
+-- A short tap (no drag) calls onTap.
+local function makeDraggable(target, handle, onTap)
+	local pressed = false
+	local dragStarted = false
+	local dragInput
+	local dragStart
+	local startPosition
+
+	handle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			pressed = true
+			dragStarted = false
+			dragInput = input
+			dragStart = input.Position
+			startPosition = target.Position
+		end
+	end)
+
+	handle.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement
+			or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+
+	handle.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			if pressed and not dragStarted and onTap then
+				onTap()
+			end
+			pressed = false
+			dragStarted = false
+			dragInput = nil
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if not pressed or locked or input ~= dragInput then
+			return
+		end
+
+		local delta = input.Position - dragStart
+
+		if delta.Magnitude >= DRAG_DISTANCE then
+			dragStarted = true
+		end
+
+		if dragStarted then
+			target.Position = UDim2.new(
+				startPosition.X.Scale,
+				startPosition.X.Offset + delta.X,
+				startPosition.Y.Scale,
+				startPosition.Y.Offset + delta.Y
+			)
+		end
+	end)
+end
+
+-- Drag the window by its top bar
+makeDraggable(window, topbar, nil)
+
+-- T button: tap = show/hide window, drag (when unlocked) = move button
+makeDraggable(toggleGuiButton, toggleGuiButton, function()
+	window.Visible = not window.Visible
+end)
+
+--==================================================
+-- START
+--==================================================
+
+showPage("music")
+showTab("search")
