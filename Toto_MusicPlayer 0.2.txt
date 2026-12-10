@@ -1,0 +1,2186 @@
+--==================================================
+-- TOTO MUSIC PLAYER V1.0
+-- เมนูซ้าย / เครื่องเล่นตรงกลาง / เพลย์ลิสต์ขวา
+--==================================================
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local SoundService = game:GetService("SoundService")
+local HttpService = game:GetService("HttpService")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+--==================================================
+-- SETTINGS
+--==================================================
+
+local TITLE = "TOTO MUSIC PLAYER V1.0"
+local SAVE_FILE = "TotoMusicPlayer.json"
+local FONT = Enum.Font.SourceSansBold
+
+local WINDOW_WIDTH = 580
+local WINDOW_HEIGHT = 320
+local TOPBAR_HEIGHT = 34
+
+local MAX_SEARCH_RESULTS = 50
+
+-- ตัวเลือกความยาวขั้นต่ำ (วินาที) กดสลับในหน้า "เพิ่มเพลง"
+local MIN_LENGTH_OPTIONS = { 60, 0, 120, 180 }
+
+--------------------------------------------------
+-- ดาวน์โหลดเพลง (ต้องใช้ตัวรันสคริปต์ที่มี writefile + getcustomasset)
+--------------------------------------------------
+
+-- โฟลเดอร์เก็บไฟล์เพลงที่ดาวน์โหลด (อยู่ใน workspace ของตัวรันสคริปต์)
+local DOWNLOAD_FOLDER = "TotoMusic"
+
+-- ชนิดไฟล์ที่ Roblox เล่นได้
+local ALLOWED_AUDIO = { mp3 = true, ogg = true }
+local ALLOWED_IMAGE = { png = true, jpg = true, jpeg = true }
+
+-- เซิร์ฟเวอร์ API "ของคุณเอง" สำหรับค้นหาเพลง (ไม่บังคับ ปล่อยว่างไว้ถ้าไม่มี)
+-- ตัวอย่าง: "https://example.com/api"
+-- สคริปต์จะเรียก   GET <CUSTOM_API_URL>/search?q=<คำค้น>
+-- และต้องได้ JSON:
+--   { "results": [ {
+--       "title": "ชื่อเพลง", "artist": "ศิลปิน", "duration": 215,
+--       "thumbnail": "https://.../cover.jpg",   (png/jpg เท่านั้น)
+--       "audioUrl": "https://.../song.mp3"      (mp3/ogg เท่านั้น)
+--   } ] }
+local CUSTOM_API_URL = ""
+
+-- ชื่อที่มีคำเหล่านี้ถือว่าเป็นเสียงเอฟเฟกต์ ไม่ใช่เพลง
+local BLOCKED_WORDS = {
+	"sfx", "sound effect", "noise", "scream", "earrape", "ear rape",
+	"jumpscare", "fart", "bruh", "loud", "glitch", "static",
+}
+
+-- สัญลักษณ์ปุ่ม (ถ้าบนเครื่องไม่ขึ้น แก้ตรงนี้ได้)
+local ICON_PREV = "◀◀"
+local ICON_NEXT = "▶▶"
+local ICON_PLAY = "▶"
+local ICON_PAUSE = "II"
+
+-- ธีมสีฟ้า (เปลี่ยนสีทั้งหมดได้ที่นี่ที่เดียว)
+local COLOR_BG = Color3.fromRGB(10, 25, 60)
+local COLOR_PANEL = Color3.fromRGB(16, 38, 88)
+local COLOR_MAIN = Color3.fromRGB(30, 130, 255)
+local COLOR_DARK = Color3.fromRGB(20, 60, 140)
+local COLOR_LIGHT = Color3.fromRGB(150, 205, 255)
+local COLOR_DANGER = Color3.fromRGB(200, 60, 70)
+local COLOR_FAV = Color3.fromRGB(210, 150, 30)
+local COLOR_WHITE = Color3.new(1, 1, 1)
+
+--==================================================
+-- CLEANUP (รันซ้ำได้ ของเก่าจะถูกลบ)
+--==================================================
+
+if _G.TotoMusicCleanup then
+	pcall(_G.TotoMusicCleanup)
+end
+
+local connections = {}
+
+local function connect(signal, callback)
+	local connection = signal:Connect(callback)
+	table.insert(connections, connection)
+	return connection
+end
+
+--==================================================
+-- HELPERS
+--==================================================
+
+local function create(class, props, parent)
+	local obj = Instance.new(class)
+	for key, value in pairs(props) do
+		obj[key] = value
+	end
+	obj.Parent = parent
+	return obj
+end
+
+local function rounded(obj, radius)
+	create("UICorner", { CornerRadius = UDim.new(0, radius) }, obj)
+end
+
+local function outline(obj, color, thickness)
+	return create("UIStroke", {
+		Color = color or COLOR_LIGHT,
+		Thickness = thickness or 1.5,
+	}, obj)
+end
+
+local function makeLabel(parent, text, size, position, textSize, alignment, color)
+	return create("TextLabel", {
+		Size = size,
+		Position = position,
+		BackgroundTransparency = 1,
+		TextColor3 = color or COLOR_WHITE,
+		Font = FONT,
+		TextSize = textSize or 16,
+		TextXAlignment = alignment or Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Text = text,
+	}, parent)
+end
+
+local function makeButton(parent, text, size, position, color, textSize)
+	local button = create("TextButton", {
+		Size = size,
+		Position = position,
+		BackgroundColor3 = color or COLOR_DARK,
+		TextColor3 = COLOR_WHITE,
+		Font = FONT,
+		TextSize = textSize or 16,
+		Text = text,
+		AutoButtonColor = true,
+	}, parent)
+	rounded(button, 8)
+	return button
+end
+
+local function makeTextBox(parent, placeholder, size, position, textSize)
+	local box = create("TextBox", {
+		Size = size,
+		Position = position,
+		BackgroundColor3 = COLOR_DARK,
+		TextColor3 = COLOR_WHITE,
+		PlaceholderText = placeholder,
+		PlaceholderColor3 = COLOR_LIGHT,
+		Font = FONT,
+		TextSize = textSize or 16,
+		ClearTextOnFocus = false,
+		Text = "",
+	}, parent)
+	rounded(box, 8)
+	return box
+end
+
+local function makeScroll(parent, size, position)
+	local scroll = create("ScrollingFrame", {
+		Size = size,
+		Position = position,
+		BackgroundColor3 = COLOR_PANEL,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 4,
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	}, parent)
+	rounded(scroll, 8)
+
+	create("UIListLayout", {
+		Padding = UDim.new(0, 4),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}, scroll)
+
+	create("UIPadding", {
+		PaddingTop = UDim.new(0, 4),
+		PaddingBottom = UDim.new(0, 4),
+		PaddingLeft = UDim.new(0, 4),
+		PaddingRight = UDim.new(0, 4),
+	}, scroll)
+
+	return scroll
+end
+
+local function clearRows(container)
+	for _, child in ipairs(container:GetChildren()) do
+		if child:IsA("GuiObject") then
+			child:Destroy()
+		end
+	end
+end
+
+local function formatTime(seconds)
+	seconds = math.max(0, math.floor(tonumber(seconds) or 0))
+	return string.format("%d:%02d", seconds // 60, seconds % 60)
+end
+
+--==================================================
+-- SOUND
+--==================================================
+
+local oldSound = SoundService:FindFirstChild("TotoMusicSound")
+if oldSound then
+	oldSound:Destroy()
+end
+
+local sound = create("Sound", {
+	Name = "TotoMusicSound",
+	Volume = 2,
+}, SoundService)
+
+local equalizer = create("EqualizerSoundEffect", { Name = "TotoEQ" }, sound)
+local pitchShift = create("PitchShiftSoundEffect", { Name = "TotoPitch", Octave = 1 }, sound)
+
+--==================================================
+-- STATE
+--==================================================
+
+local locked = true
+local minimized = false
+
+local playlist = {} -- { id, name, artist, duration, fav }
+local currentIndex = nil
+local viewMode = "all" -- all / fav
+
+local repeatMode = 1 -- 1 = ปิด, 2 = ทั้งหมด, 3 = เพลงเดียว
+local shuffle = false
+
+local volume = 2
+local muted = false
+local speed = 1
+local pitch = 1
+local eqLow = 0
+local eqMid = 0
+local eqHigh = 0
+
+local playToken = 0
+local awaitingLoad = false
+local failStreak = 0
+
+local onlyRealSongs = true
+local minLengthIndex = 1
+local hasApi = CUSTOM_API_URL ~= ""
+local sourceMode = hasApi and "api" or "roblox" -- roblox / api
+
+--==================================================
+-- GUI
+--==================================================
+
+-- ตัวแปรของ UI ทั้งหมดเก็บในตารางเดียว (กันตัวแปรเกิน 200 ตัวของ Lua)
+local UI = {}
+
+local oldGui = playerGui:FindFirstChild("TotoMusicPlayer")
+if oldGui then
+	oldGui:Destroy()
+end
+
+local gui = create("ScreenGui", {
+	Name = "TotoMusicPlayer",
+	ResetOnSpawn = false,
+}, playerGui)
+
+_G.TotoMusicCleanup = function()
+	for _, connection in ipairs(connections) do
+		pcall(function()
+			connection:Disconnect()
+		end)
+	end
+	pcall(function()
+		sound:Destroy()
+	end)
+	pcall(function()
+		gui:Destroy()
+	end)
+end
+
+-- ปุ่ม T สำหรับเปิด/ปิดหน้าต่าง
+UI.toggleGuiButton = create("TextButton", {
+	Name = "ToggleGui",
+	Size = UDim2.fromOffset(44, 44),
+	Position = UDim2.new(0, 10, 0.5, -22),
+	BackgroundColor3 = COLOR_MAIN,
+	TextColor3 = COLOR_WHITE,
+	Font = Enum.Font.GothamBold,
+	TextScaled = true,
+	Text = "T",
+}, gui)
+rounded(UI.toggleGuiButton, 22)
+outline(UI.toggleGuiButton)
+
+-- หน้าต่างหลัก
+local window = create("Frame", {
+	Name = "Window",
+	Size = UDim2.fromOffset(WINDOW_WIDTH, WINDOW_HEIGHT),
+	Position = UDim2.new(0.5, -WINDOW_WIDTH / 2, 0.5, -WINDOW_HEIGHT / 2),
+	BackgroundColor3 = COLOR_BG,
+	BackgroundTransparency = 0.05,
+	ClipsDescendants = true,
+}, gui)
+rounded(window, 12)
+outline(window)
+
+--------------------------------------------------
+-- Top bar
+--------------------------------------------------
+
+UI.topbar = create("Frame", {
+	Name = "Topbar",
+	Size = UDim2.new(1, 0, 0, TOPBAR_HEIGHT),
+	BackgroundColor3 = COLOR_PANEL,
+	BorderSizePixel = 0,
+}, window)
+
+UI.muteButton = makeButton(UI.topbar, "เสียง", UDim2.fromOffset(56, 24), UDim2.fromOffset(6, 5), COLOR_MAIN, 15)
+makeLabel(UI.topbar, TITLE, UDim2.new(1, -214, 1, 0), UDim2.fromOffset(68, 0), 18, Enum.TextXAlignment.Center)
+UI.lockButton = makeButton(UI.topbar, "ล็อก", UDim2.fromOffset(62, 24), UDim2.new(1, -138, 0, 5), COLOR_MAIN, 14)
+UI.minButton = makeButton(UI.topbar, "-", UDim2.fromOffset(30, 24), UDim2.new(1, -70, 0, 5), COLOR_DARK, 20)
+UI.closeButton = makeButton(UI.topbar, "X", UDim2.fromOffset(30, 24), UDim2.new(1, -36, 0, 5), COLOR_DANGER, 16)
+
+--------------------------------------------------
+-- Body: left menu / UI.center / right playlist
+--------------------------------------------------
+
+local body = create("Frame", {
+	Name = "Body",
+	Size = UDim2.new(1, 0, 1, -TOPBAR_HEIGHT),
+	Position = UDim2.fromOffset(0, TOPBAR_HEIGHT),
+	BackgroundTransparency = 1,
+}, window)
+
+-- Left menu
+UI.navPanel = create("Frame", {
+	Name = "Nav",
+	Size = UDim2.new(0, 114, 1, -12),
+	Position = UDim2.fromOffset(6, 6),
+	BackgroundColor3 = COLOR_PANEL,
+}, body)
+rounded(UI.navPanel, 10)
+
+makeLabel(UI.navPanel, "เมนู", UDim2.new(1, 0, 0, 24), UDim2.fromOffset(0, 4), 18, Enum.TextXAlignment.Center, COLOR_LIGHT)
+
+local NAV_ITEMS = {
+	{ key = "home", text = "หน้าหลัก", title = "ยินดีต้อนรับ" },
+	{ key = "player", text = "เครื่องเล่น", title = "เครื่องเล่นเพลง" },
+	{ key = "audio", text = "ปรับเสียง", title = "ปรับเสียง" },
+	{ key = "add", text = "เพิ่มเพลง", title = "ค้นหา / เพิ่มเพลง" },
+}
+
+local navButtons = {}
+for i, item in ipairs(NAV_ITEMS) do
+	navButtons[item.key] = makeButton(
+		UI.navPanel,
+		item.text,
+		UDim2.new(1, -12, 0, 38),
+		UDim2.fromOffset(6, 32 + (i - 1) * 44),
+		COLOR_DARK,
+		16
+	)
+end
+
+makeLabel(UI.navPanel, "by Toto", UDim2.new(1, 0, 0, 20), UDim2.new(0, 0, 1, -24), 14, Enum.TextXAlignment.Center, COLOR_LIGHT)
+
+-- Center
+UI.center = create("Frame", {
+	Name = "Center",
+	Size = UDim2.new(1, -292, 1, -12),
+	Position = UDim2.fromOffset(126, 6),
+	BackgroundTransparency = 1,
+}, body)
+
+UI.pageTitleLabel = makeLabel(UI.center, "", UDim2.new(1, 0, 0, 26), UDim2.fromOffset(0, 0), 20, Enum.TextXAlignment.Center, COLOR_LIGHT)
+
+UI.pagesHolder = create("Frame", {
+	Name = "Pages",
+	Size = UDim2.new(1, 0, 1, -30),
+	Position = UDim2.fromOffset(0, 30),
+	BackgroundTransparency = 1,
+}, UI.center)
+
+local function newPage(name)
+	return create("Frame", {
+		Name = name,
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundTransparency = 1,
+		Visible = false,
+	}, UI.pagesHolder)
+end
+
+local pages = {
+	home = newPage("Home"),
+	player = newPage("Player"),
+	audio = newPage("Audio"),
+	add = newPage("Add"),
+}
+
+-- Right playlist panel
+UI.rightPanel = create("Frame", {
+	Name = "PlaylistPanel",
+	Size = UDim2.new(0, 154, 1, -12),
+	Position = UDim2.new(1, -160, 0, 6),
+	BackgroundColor3 = COLOR_PANEL,
+}, body)
+rounded(UI.rightPanel, 10)
+
+makeLabel(UI.rightPanel, "เพลย์ลิสต์", UDim2.new(1, 0, 0, 24), UDim2.fromOffset(0, 4), 18, Enum.TextXAlignment.Center, COLOR_LIGHT)
+
+UI.playlistHolder = create("Frame", {
+	Size = UDim2.new(1, -12, 1, -66),
+	Position = UDim2.fromOffset(6, 30),
+	BackgroundTransparency = 1,
+}, UI.rightPanel)
+
+UI.playlistList = makeScroll(UI.playlistHolder, UDim2.new(1, 0, 1, 0), UDim2.fromOffset(0, 0))
+UI.playlistList.BackgroundColor3 = COLOR_BG
+
+UI.playlistEmptyLabel = makeLabel(UI.playlistHolder, "", UDim2.new(1, -12, 0, 60), UDim2.fromOffset(6, 20), 14, Enum.TextXAlignment.Center, COLOR_LIGHT)
+UI.playlistEmptyLabel.TextWrapped = true
+UI.playlistEmptyLabel.TextTruncate = Enum.TextTruncate.None
+
+UI.viewPrevButton = makeButton(UI.rightPanel, "<", UDim2.fromOffset(34, 28), UDim2.new(0, 6, 1, -32), COLOR_DARK, 18)
+UI.viewNextButton = makeButton(UI.rightPanel, ">", UDim2.fromOffset(34, 28), UDim2.new(1, -40, 1, -32), COLOR_DARK, 18)
+UI.viewLabel = makeLabel(UI.rightPanel, "ทั้งหมด", UDim2.new(1, -84, 0, 28), UDim2.new(0, 42, 1, -32), 16, Enum.TextXAlignment.Center)
+
+--------------------------------------------------
+-- HOME PAGE
+--------------------------------------------------
+
+local homePage = pages.home
+
+UI.avatar = create("ImageLabel", {
+	Size = UDim2.fromOffset(60, 60),
+	Position = UDim2.fromOffset(0, 0),
+	BackgroundColor3 = COLOR_DARK,
+}, homePage)
+rounded(UI.avatar, 30)
+outline(UI.avatar)
+
+makeLabel(homePage, "สวัสดี, " .. player.DisplayName, UDim2.new(1, -70, 0, 28), UDim2.fromOffset(68, 4), 20)
+makeLabel(homePage, "ผู้สร้าง: Toto", UDim2.new(1, -70, 0, 22), UDim2.fromOffset(68, 34), 16, nil, COLOR_LIGHT)
+
+UI.statsLabel = makeLabel(homePage, "", UDim2.new(1, 0, 0, 22), UDim2.fromOffset(0, 74), 16)
+UI.nowLabel = makeLabel(homePage, "", UDim2.new(1, 0, 0, 22), UDim2.fromOffset(0, 98), 16, nil, COLOR_LIGHT)
+
+UI.homePlayButton = makeButton(homePage, "เล่นเพลย์ลิสต์", UDim2.new(0.5, -3, 0, 38), UDim2.fromOffset(0, 130), COLOR_MAIN, 16)
+UI.homeAddButton = makeButton(homePage, "ค้นหาเพลง", UDim2.new(0.5, -3, 0, 38), UDim2.new(0.5, 3, 0, 130), COLOR_DARK, 16)
+
+UI.tipLabel = makeLabel(
+	homePage,
+	"ปุ่ม 'ล็อก' มุมขวาบน: กดเพื่อปลดล็อก แล้วลากย้ายหน้าต่างและปุ่ม T ได้",
+	UDim2.new(1, 0, 0, 40),
+	UDim2.fromOffset(0, 178),
+	14,
+	nil,
+	COLOR_LIGHT
+)
+UI.tipLabel.TextWrapped = true
+UI.tipLabel.TextTruncate = Enum.TextTruncate.None
+UI.tipLabel.TextYAlignment = Enum.TextYAlignment.Top
+
+--------------------------------------------------
+-- PLAYER PAGE
+--------------------------------------------------
+
+local playerPage = pages.player
+
+UI.elapsedLabel = makeLabel(playerPage, "0:00", UDim2.fromOffset(50, 20), UDim2.fromOffset(0, 2), 16)
+UI.totalLabel = makeLabel(playerPage, "0:00", UDim2.fromOffset(50, 20), UDim2.new(1, -50, 0, 2), 16, Enum.TextXAlignment.Right)
+
+UI.cover = create("ImageLabel", {
+	Size = UDim2.fromOffset(150, 92),
+	Position = UDim2.new(0.5, -75, 0, 0),
+	BackgroundColor3 = COLOR_DARK,
+	ScaleType = Enum.ScaleType.Crop,
+	Image = "",
+}, playerPage)
+rounded(UI.cover, 10)
+outline(UI.cover)
+
+UI.coverText = makeLabel(UI.cover, "TOTO", UDim2.new(1, 0, 1, 0), UDim2.fromOffset(0, 0), 28, Enum.TextXAlignment.Center, COLOR_MAIN)
+
+-- แถบเวลา (แตะหรือลากเพื่อกรอเพลง)
+UI.seekArea = create("Frame", {
+	Name = "SeekArea",
+	Size = UDim2.new(1, 0, 0, 20),
+	Position = UDim2.fromOffset(0, 98),
+	BackgroundTransparency = 1,
+	Active = true,
+}, playerPage)
+
+UI.seekTrack = create("Frame", {
+	Size = UDim2.new(1, 0, 0, 6),
+	Position = UDim2.new(0, 0, 0.5, -3),
+	BackgroundColor3 = COLOR_DARK,
+	BorderSizePixel = 0,
+}, UI.seekArea)
+rounded(UI.seekTrack, 3)
+
+UI.seekFill = create("Frame", {
+	Size = UDim2.new(0, 0, 1, 0),
+	BackgroundColor3 = COLOR_MAIN,
+	BorderSizePixel = 0,
+}, UI.seekTrack)
+rounded(UI.seekFill, 3)
+
+UI.seekKnob = create("Frame", {
+	Size = UDim2.fromOffset(14, 14),
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0, 0, 0.5, 0),
+	BackgroundColor3 = COLOR_LIGHT,
+	BorderSizePixel = 0,
+}, UI.seekArea)
+rounded(UI.seekKnob, 7)
+
+-- แผ่นเสียงหมุนได้
+UI.vinyl = create("Frame", {
+	Size = UDim2.fromOffset(46, 46),
+	Position = UDim2.fromOffset(0, 124),
+	BackgroundColor3 = Color3.fromRGB(8, 14, 30),
+	BorderSizePixel = 0,
+}, playerPage)
+rounded(UI.vinyl, 23)
+outline(UI.vinyl, COLOR_MAIN, 2)
+
+UI.vinylCenter = create("Frame", {
+	Size = UDim2.fromOffset(16, 16),
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0.5, 0),
+	BackgroundColor3 = COLOR_MAIN,
+	BorderSizePixel = 0,
+}, UI.vinyl)
+rounded(UI.vinylCenter, 8)
+
+UI.vinylDot = create("Frame", {
+	Size = UDim2.fromOffset(5, 5),
+	Position = UDim2.new(0.5, -2, 0, 4),
+	BackgroundColor3 = COLOR_LIGHT,
+	BorderSizePixel = 0,
+}, UI.vinyl)
+rounded(UI.vinylDot, 3)
+
+UI.songTitle = makeLabel(playerPage, "ยังไม่ได้เลือกเพลง", UDim2.new(1, -54, 0, 26), UDim2.fromOffset(54, 126), 18)
+UI.songArtist = makeLabel(playerPage, "เพิ่มเพลงแล้วกดเล่น", UDim2.new(1, -54, 0, 20), UDim2.fromOffset(54, 152), 14, nil, COLOR_LIGHT)
+
+-- ปุ่มควบคุม
+UI.controls = create("Frame", {
+	Size = UDim2.new(1, 0, 0, 40),
+	Position = UDim2.fromOffset(0, 178),
+	BackgroundTransparency = 1,
+}, playerPage)
+
+UI.prevButton = makeButton(UI.controls, ICON_PREV, UDim2.new(0.2, -5, 1, 0), UDim2.new(0, 0, 0, 0), COLOR_DARK, 18)
+UI.repeatButton = makeButton(UI.controls, "ซ้ำ", UDim2.new(0.2, -5, 1, 0), UDim2.new(0.2, 0, 0, 0), COLOR_DARK, 15)
+UI.playButton = makeButton(UI.controls, ICON_PLAY, UDim2.new(0.2, -5, 1, 0), UDim2.new(0.4, 0, 0, 0), COLOR_MAIN, 20)
+UI.shuffleButton = makeButton(UI.controls, "สุ่ม", UDim2.new(0.2, -5, 1, 0), UDim2.new(0.6, 0, 0, 0), COLOR_DARK, 15)
+UI.nextButton = makeButton(UI.controls, ICON_NEXT, UDim2.new(0.2, -5, 1, 0), UDim2.new(0.8, 0, 0, 0), COLOR_DARK, 18)
+
+UI.statusLabel = makeLabel(playerPage, "พร้อมใช้งาน", UDim2.new(1, -96, 0, 22), UDim2.fromOffset(0, 224), 14, nil, COLOR_LIGHT)
+UI.copyIdButton = makeButton(playerPage, "คัดลอก ID", UDim2.fromOffset(90, 22), UDim2.new(1, -90, 0, 224), COLOR_DARK, 13)
+
+--------------------------------------------------
+-- AUDIO PAGE
+--------------------------------------------------
+
+local audioPage = pages.audio
+
+UI.audioScroll = makeScroll(audioPage, UDim2.new(1, 0, 1, 0), UDim2.fromOffset(0, 0))
+
+local audioRefreshers = {}
+
+local function makeStepper(order, text, getValue, setValue, minValue, maxValue, step, decimals)
+	local row = create("Frame", {
+		Size = UDim2.new(1, -8, 0, 34),
+		BackgroundTransparency = 1,
+		LayoutOrder = order,
+	}, UI.audioScroll)
+
+	makeLabel(row, text, UDim2.new(1, -176, 1, 0), UDim2.fromOffset(4, 0), 16)
+
+	local minus = makeButton(row, "-", UDim2.fromOffset(30, 30), UDim2.new(1, -170, 0, 2), COLOR_DARK, 20)
+	local box = makeTextBox(row, "", UDim2.fromOffset(96, 30), UDim2.new(1, -136, 0, 2), 16)
+	box.TextXAlignment = Enum.TextXAlignment.Center
+	local plus = makeButton(row, "+", UDim2.fromOffset(30, 30), UDim2.new(1, -34, 0, 2), COLOR_DARK, 20)
+
+	local function refresh()
+		box.Text = string.format("%." .. decimals .. "f", getValue())
+	end
+
+	local function apply(value)
+		value = math.clamp(value, minValue, maxValue)
+		value = tonumber(string.format("%." .. decimals .. "f", value))
+		setValue(value)
+		refresh()
+	end
+
+	minus.Activated:Connect(function()
+		apply(getValue() - step)
+	end)
+
+	plus.Activated:Connect(function()
+		apply(getValue() + step)
+	end)
+
+	box.FocusLost:Connect(function()
+		local typed = tonumber(box.Text)
+		if typed then
+			apply(typed)
+		else
+			refresh()
+		end
+	end)
+
+	refresh()
+	table.insert(audioRefreshers, refresh)
+end
+
+
+--------------------------------------------------
+-- ADD PAGE (search)
+--------------------------------------------------
+
+local addPage = pages.add
+
+UI.searchBox = makeTextBox(addPage, "ชื่อเพลง / ID / ลิงก์ไฟล์เสียง (.mp3 .ogg)", UDim2.new(1, -70, 0, 30), UDim2.fromOffset(0, 0), 16)
+UI.searchButton = makeButton(addPage, "ค้นหา", UDim2.fromOffset(64, 30), UDim2.new(1, -64, 0, 0), COLOR_MAIN, 16)
+
+-- แถวตัวกรอง: ถ้ามี API ของตัวเองจะมีปุ่มเลือกแหล่งเพิ่มอีกปุ่ม
+
+if hasApi then
+	UI.sourceButton = makeButton(addPage, "แหล่ง: API", UDim2.new(0.3, -3, 0, 24), UDim2.fromOffset(0, 34), COLOR_MAIN, 13)
+	UI.filterRealButton = makeButton(addPage, "เพลงจริง: เปิด", UDim2.new(0.37, -3, 0, 24), UDim2.new(0.3, 2, 0, 34), COLOR_MAIN, 13)
+	UI.filterLengthButton = makeButton(addPage, "ยาวเกิน 60 วิ", UDim2.new(0.33, -3, 0, 24), UDim2.new(0.67, 4, 0, 34), COLOR_MAIN, 13)
+else
+	UI.filterRealButton = makeButton(addPage, "เฉพาะเพลงจริง: เปิด", UDim2.new(0.6, -3, 0, 24), UDim2.fromOffset(0, 34), COLOR_MAIN, 14)
+	UI.filterLengthButton = makeButton(addPage, "ยาวเกิน 60 วิ", UDim2.new(0.4, -3, 0, 24), UDim2.new(0.6, 3, 0, 34), COLOR_MAIN, 14)
+end
+
+UI.resultsList = makeScroll(addPage, UDim2.new(1, 0, 1, -64), UDim2.fromOffset(0, 64))
+UI.resultsList.BackgroundColor3 = COLOR_BG
+
+UI.hintLabel = makeLabel(
+	addPage,
+	"พิมพ์ชื่อเพลง ใส่ ID หรือวางลิงก์ไฟล์เสียง (.mp3 / .ogg) แล้วกดค้นหา",
+	UDim2.new(1, -20, 0, 60),
+	UDim2.fromOffset(10, 100),
+	16,
+	Enum.TextXAlignment.Center,
+	COLOR_LIGHT
+)
+UI.hintLabel.TextWrapped = true
+UI.hintLabel.TextTruncate = Enum.TextTruncate.None
+
+--------------------------------------------------
+-- Toast (ข้อความแจ้งเตือนสั้นๆ)
+--------------------------------------------------
+
+UI.toastFrame = create("Frame", {
+	Size = UDim2.fromOffset(250, 30),
+	Position = UDim2.new(0.5, -125, 1, -44),
+	BackgroundColor3 = COLOR_PANEL,
+	Visible = false,
+	ZIndex = 20,
+}, window)
+rounded(UI.toastFrame, 8)
+outline(UI.toastFrame)
+
+UI.toastLabel = makeLabel(UI.toastFrame, "", UDim2.new(1, -12, 1, 0), UDim2.fromOffset(6, 0), 15, Enum.TextXAlignment.Center)
+UI.toastLabel.ZIndex = 21
+
+local toastToken = 0
+
+local function toast(text)
+	toastToken += 1
+	local token = toastToken
+	UI.toastLabel.Text = text
+	UI.toastFrame.Visible = true
+
+	task.delay(2, function()
+		if token == toastToken then
+			UI.toastFrame.Visible = false
+		end
+	end)
+end
+
+--------------------------------------------------
+-- Download UI.dialog (เลือกการทำงานก่อนดาวน์โหลด)
+--------------------------------------------------
+
+UI.dialog = create("Frame", {
+	Name = "DownloadDialog",
+	Size = UDim2.new(1, 0, 1, 0),
+	BackgroundColor3 = Color3.new(0, 0, 0),
+	BackgroundTransparency = 0.45,
+	Visible = false,
+	Active = true,
+	ZIndex = 30,
+}, window)
+
+UI.dialogCard = create("Frame", {
+	Size = UDim2.fromOffset(310, 196),
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0.5, 0),
+	BackgroundColor3 = COLOR_PANEL,
+}, UI.dialog)
+rounded(UI.dialogCard, 12)
+outline(UI.dialogCard)
+
+makeLabel(UI.dialogCard, "ดาวน์โหลดเพลง", UDim2.new(1, 0, 0, 28), UDim2.fromOffset(0, 8), 20, Enum.TextXAlignment.Center, COLOR_LIGHT)
+
+UI.dialogName = makeLabel(UI.dialogCard, "", UDim2.new(1, -24, 0, 40), UDim2.fromOffset(12, 38), 16, Enum.TextXAlignment.Center)
+UI.dialogName.TextWrapped = true
+UI.dialogName.TextYAlignment = Enum.TextYAlignment.Top
+
+UI.dialogStatus = makeLabel(UI.dialogCard, "เลือกว่าจะทำอะไรกับเพลงนี้", UDim2.new(1, -24, 0, 28), UDim2.fromOffset(12, 80), 13, Enum.TextXAlignment.Center, COLOR_LIGHT)
+UI.dialogStatus.TextWrapped = true
+UI.dialogStatus.TextTruncate = Enum.TextTruncate.None
+
+UI.dialogAddButton = makeButton(UI.dialogCard, "เพิ่มเข้าเพลย์ลิสต์", UDim2.new(0.5, -16, 0, 36), UDim2.fromOffset(12, 112), COLOR_DARK, 15)
+UI.dialogPlayButton = makeButton(UI.dialogCard, "เล่นเลย", UDim2.new(0.5, -16, 0, 36), UDim2.new(0.5, 4, 0, 112), COLOR_MAIN, 15)
+UI.dialogCancelButton = makeButton(UI.dialogCard, "ยกเลิก", UDim2.new(1, -24, 0, 30), UDim2.fromOffset(12, 156), COLOR_DANGER, 15)
+
+--==================================================
+-- SAVE / LOAD (ต้องใช้ตัวรันสคริปต์ที่มี writefile)
+--==================================================
+
+local function canUseFiles()
+	return typeof(writefile) == "function" and typeof(readfile) == "function" and typeof(isfile) == "function"
+end
+
+local function saveData()
+	if not canUseFiles() then
+		return
+	end
+
+	pcall(function()
+		writefile(SAVE_FILE, HttpService:JSONEncode({
+			playlist = playlist,
+			volume = volume,
+		}))
+	end)
+end
+
+local function loadData()
+	if not canUseFiles() then
+		return
+	end
+
+	pcall(function()
+		if not isfile(SAVE_FILE) then
+			return
+		end
+
+		local data = HttpService:JSONDecode(readfile(SAVE_FILE))
+
+		if type(data.playlist) == "table" then
+			for _, song in ipairs(data.playlist) do
+				if type(song) == "table"
+					and type(song.name) == "string"
+					and (tonumber(song.id) or type(song.path) == "string") then
+					table.insert(playlist, {
+						id = tonumber(song.id),
+						path = type(song.path) == "string" and song.path or nil,
+						url = type(song.url) == "string" and song.url or nil,
+						thumbPath = type(song.thumbPath) == "string" and song.thumbPath or nil,
+						name = song.name,
+						artist = type(song.artist) == "string" and song.artist or "ไม่ทราบศิลปิน",
+						duration = tonumber(song.duration),
+						fav = song.fav == true,
+					})
+				end
+			end
+		end
+
+		if type(data.volume) == "number" then
+			volume = math.clamp(data.volume, 0, 10)
+		end
+	end)
+end
+
+--==================================================
+-- AUDIO SETTINGS
+--==================================================
+
+local function applyAudio()
+	sound.Volume = muted and 0 or volume
+	sound.PlaybackSpeed = speed
+	pitchShift.Octave = pitch
+	equalizer.LowGain = eqLow
+	equalizer.MidGain = eqMid
+	equalizer.HighGain = eqHigh
+
+	UI.muteButton.Text = muted and "ปิดเสียง" or "เสียง"
+	UI.muteButton.BackgroundColor3 = muted and COLOR_DANGER or COLOR_MAIN
+end
+
+--==================================================
+-- LOCAL FILES (เพลงที่ดาวน์โหลดไว้ในเครื่อง)
+--==================================================
+
+local function canDownload()
+	return typeof(writefile) == "function"
+		and typeof(isfile) == "function"
+		and (typeof(getcustomasset) == "function" or typeof(getsynasset) == "function")
+end
+
+-- แปลงไฟล์ในเครื่องให้เป็นลิงก์ที่ Roblox เล่น/แสดงได้
+local function getAsset(path)
+	local converter = getcustomasset or getsynasset
+	if typeof(converter) ~= "function" then
+		return nil
+	end
+
+	local ok, asset = pcall(converter, path)
+	return ok and asset or nil
+end
+
+-- คีย์ไม่ซ้ำของเพลง (ใช้เช็คว่ามีในเพลย์ลิสต์แล้วหรือยัง)
+local function songKey(entry)
+	if entry.path then
+		return "file:" .. entry.path
+	end
+	return "id:" .. tostring(entry.id)
+end
+
+--==================================================
+-- NOW PLAYING / HOME
+--==================================================
+
+local function setStatus(text)
+	UI.statusLabel.Text = text
+end
+
+local function currentSong()
+	return currentIndex and playlist[currentIndex] or nil
+end
+
+local function updateHome()
+	UI.statsLabel.Text = "เพลงในเพลย์ลิสต์: " .. #playlist .. " เพลง"
+
+	local song = currentSong()
+	UI.nowLabel.Text = song and ("กำลังเลือก: " .. song.name) or "ยังไม่ได้เลือกเพลง"
+end
+
+local function updateNowPlaying()
+	local song = currentSong()
+
+	if song then
+		UI.songTitle.Text = song.name
+		UI.songArtist.Text = song.artist or "-"
+
+		local coverImage = ""
+		if song.thumbPath then
+			coverImage = getAsset(song.thumbPath) or ""
+		elseif song.id then
+			coverImage = "rbxthumb://type=Asset&id=" .. song.id .. "&w=150&h=150"
+		end
+
+		UI.cover.Image = coverImage
+		UI.coverText.Visible = coverImage == ""
+	else
+		UI.songTitle.Text = "ยังไม่ได้เลือกเพลง"
+		UI.songArtist.Text = "เพิ่มเพลงแล้วกดเล่น"
+		UI.cover.Image = ""
+		UI.coverText.Visible = true
+	end
+
+	updateHome()
+end
+
+--==================================================
+-- PLAYLIST
+--==================================================
+
+local refreshPlaylist
+local playIndex
+
+local function findSong(key)
+	for index, song in ipairs(playlist) do
+		if songKey(song) == key then
+			return index
+		end
+	end
+	return nil
+end
+
+local function addSong(info)
+	local existing = findSong(songKey(info))
+	if existing then
+		return existing, false
+	end
+
+	table.insert(playlist, {
+		id = info.id,
+		path = info.path,
+		url = info.url,
+		thumbPath = info.thumbPath,
+		name = info.name,
+		artist = info.artist,
+		duration = info.duration,
+		fav = false,
+	})
+
+	saveData()
+	refreshPlaylist()
+	updateHome()
+
+	return #playlist, true
+end
+
+local function removeSong(index)
+	local wasCurrent = index == currentIndex
+
+	table.remove(playlist, index)
+
+	if wasCurrent then
+		playToken += 1
+		sound:Stop()
+		currentIndex = nil
+		setStatus("ลบเพลงที่กำลังเล่นแล้ว")
+	elseif currentIndex and index < currentIndex then
+		currentIndex -= 1
+	end
+
+	saveData()
+	refreshPlaylist()
+	updateNowPlaying()
+end
+
+local function toggleFavorite(index)
+	local song = playlist[index]
+	if not song then
+		return
+	end
+
+	song.fav = not song.fav
+	saveData()
+	refreshPlaylist()
+end
+
+local function buildPlaylistRow(index, song)
+	local isCurrent = index == currentIndex
+
+	local row = create("TextButton", {
+		Size = UDim2.new(1, -4, 0, 64),
+		BackgroundColor3 = isCurrent and COLOR_MAIN or COLOR_DARK,
+		Text = "",
+		AutoButtonColor = true,
+		LayoutOrder = index,
+	}, UI.playlistList)
+	rounded(row, 8)
+
+	local title = makeLabel(row, song.name, UDim2.new(1, -10, 0, 34), UDim2.fromOffset(6, 3), 14)
+	title.TextWrapped = true
+	title.TextYAlignment = Enum.TextYAlignment.Top
+
+	local favButton = makeButton(
+		row,
+		song.fav and "ชอบแล้ว" or "ชอบ",
+		UDim2.new(0.5, -7, 0, 22),
+		UDim2.fromOffset(5, 38),
+		song.fav and COLOR_FAV or COLOR_PANEL,
+		13
+	)
+
+	local removeButton = makeButton(
+		row,
+		"ลบ",
+		UDim2.new(0.5, -7, 0, 22),
+		UDim2.new(0.5, 2, 0, 38),
+		COLOR_PANEL,
+		13
+	)
+
+	row.Activated:Connect(function()
+		playIndex(index)
+	end)
+
+	favButton.Activated:Connect(function()
+		toggleFavorite(index)
+	end)
+
+	removeButton.Activated:Connect(function()
+		removeSong(index)
+	end)
+end
+
+refreshPlaylist = function()
+	clearRows(UI.playlistList)
+
+	local shown = 0
+
+	for index, song in ipairs(playlist) do
+		if viewMode == "all" or song.fav then
+			shown += 1
+			buildPlaylistRow(index, song)
+		end
+	end
+
+	if shown == 0 then
+		UI.playlistEmptyLabel.Visible = true
+		UI.playlistEmptyLabel.Text = viewMode == "all" and "ยังไม่มีเพลง\nไปที่ 'เพิ่มเพลง'" or "ยังไม่มีเพลงที่ชอบ"
+	else
+		UI.playlistEmptyLabel.Visible = false
+	end
+
+	UI.viewLabel.Text = viewMode == "all" and ("ทั้งหมด (" .. #playlist .. ")") or "ที่ชอบ"
+end
+
+local function switchView()
+	viewMode = viewMode == "all" and "fav" or "all"
+	refreshPlaylist()
+end
+
+--==================================================
+-- PLAYBACK
+--==================================================
+
+local function nextIndex(direction)
+	local count = #playlist
+	if count == 0 then
+		return nil
+	end
+
+	if shuffle and count > 1 then
+		local pick = currentIndex
+		while pick == currentIndex do
+			pick = math.random(1, count)
+		end
+		return pick
+	end
+
+	if not currentIndex then
+		return 1
+	end
+
+	local index = currentIndex + direction
+	if index > count then
+		index = 1
+	elseif index < 1 then
+		index = count
+	end
+
+	return index
+end
+
+playIndex = function(index)
+	local song = playlist[index]
+	if not song then
+		return
+	end
+
+	currentIndex = index
+	playToken += 1
+	local token = playToken
+
+	-- เลือกแหล่งเสียง: ไฟล์ในเครื่อง หรือ ID ของ Roblox
+	local soundId
+	if song.path then
+		soundId = getAsset(song.path)
+	elseif song.id then
+		soundId = "rbxassetid://" .. song.id
+	end
+
+	if not soundId then
+		awaitingLoad = false
+		sound:Stop()
+		refreshPlaylist()
+		updateNowPlaying()
+		setStatus("ไม่พบไฟล์เพลงในเครื่อง ลองดาวน์โหลดใหม่")
+		return
+	end
+
+	awaitingLoad = true
+
+	sound:Stop()
+	sound.SoundId = soundId
+	sound.TimePosition = 0
+	sound:Play()
+
+	refreshPlaylist()
+	updateNowPlaying()
+	setStatus("กำลังโหลด...")
+
+	task.delay(8, function()
+		if token ~= playToken or not awaitingLoad then
+			return
+		end
+
+		if sound.TimeLength > 0 then
+			return
+		end
+
+		awaitingLoad = false
+		failStreak += 1
+		setStatus("เล่นไม่ได้ (ID ถูกจำกัดสิทธิ์)")
+
+		-- ข้ามไปเพลงถัดไป (ไม่วนไม่รู้จบ)
+		if failStreak < #playlist then
+			local following = nextIndex(1)
+			if following and following ~= index then
+				toast("ข้ามเพลงที่เล่นไม่ได้")
+				playIndex(following)
+			end
+		end
+	end)
+end
+
+local function stepSong(direction)
+	if #playlist == 0 then
+		toast("เพลย์ลิสต์ว่าง")
+		return
+	end
+
+	-- กดย้อนกลับตอนเพลงเล่นเกิน 3 วิ = เริ่มเพลงเดิมใหม่
+	if direction < 0 and currentIndex and sound.TimePosition > 3 then
+		sound.TimePosition = 0
+		return
+	end
+
+	local index = nextIndex(direction)
+	if index then
+		failStreak = 0
+		playIndex(index)
+	end
+end
+
+local function togglePlay()
+	if not currentIndex then
+		if #playlist > 0 then
+			failStreak = 0
+			playIndex(1)
+		else
+			toast("เพลย์ลิสต์ว่าง ไปที่ 'เพิ่มเพลง'")
+		end
+		return
+	end
+
+	if sound.IsPaused then
+		sound:Resume()
+		setStatus("กำลังเล่น")
+	elseif sound.IsPlaying then
+		sound:Pause()
+		setStatus("หยุดชั่วคราว")
+	else
+		sound:Play()
+		setStatus("กำลังเล่น")
+	end
+end
+
+local function updateModeButtons()
+	if repeatMode == 1 then
+		UI.repeatButton.Text = "ซ้ำ"
+		UI.repeatButton.BackgroundColor3 = COLOR_DARK
+	elseif repeatMode == 2 then
+		UI.repeatButton.Text = "ซ้ำทั้งหมด"
+		UI.repeatButton.BackgroundColor3 = COLOR_MAIN
+	else
+		UI.repeatButton.Text = "ซ้ำ 1"
+		UI.repeatButton.BackgroundColor3 = COLOR_MAIN
+	end
+
+	UI.repeatButton.TextSize = repeatMode == 2 and 12 or 15
+	UI.shuffleButton.BackgroundColor3 = shuffle and COLOR_MAIN or COLOR_DARK
+end
+
+-- เมื่อเพลงจบ
+connect(sound.Ended, function()
+	if not currentIndex then
+		return
+	end
+
+	if repeatMode == 3 then
+		playIndex(currentIndex)
+		return
+	end
+
+	local atEnd = currentIndex >= #playlist
+
+	if shuffle or repeatMode == 2 or not atEnd then
+		local index = nextIndex(1)
+		if index then
+			playIndex(index)
+		end
+	else
+		setStatus("เล่นจบเพลย์ลิสต์แล้ว")
+	end
+end)
+
+-- อัปเดตเวลา แถบเล่น ปุ่มเล่น/หยุด แผ่นเสียง
+local lastPlayText = nil
+
+connect(RunService.Heartbeat, function(dt)
+	local length = sound.TimeLength
+	local position = sound.TimePosition
+
+	UI.elapsedLabel.Text = formatTime(position)
+	UI.totalLabel.Text = formatTime(length)
+
+	local ratio = 0
+	if length > 0 then
+		ratio = math.clamp(position / length, 0, 1)
+	end
+
+	UI.seekFill.Size = UDim2.new(ratio, 0, 1, 0)
+	UI.seekKnob.Position = UDim2.new(ratio, 0, 0.5, 0)
+
+	local playing = sound.IsPlaying
+	local text = playing and ICON_PAUSE or ICON_PLAY
+	if text ~= lastPlayText then
+		UI.playButton.Text = text
+		lastPlayText = text
+	end
+
+	if playing then
+		UI.vinyl.Rotation = (UI.vinyl.Rotation + dt * 90) % 360
+
+		if awaitingLoad and length > 0 then
+			awaitingLoad = false
+			failStreak = 0
+			setStatus("กำลังเล่น")
+		end
+	end
+end)
+
+--==================================================
+-- SEEK (แตะ/ลากแถบเวลา)
+--==================================================
+
+local seeking = false
+
+local function seekTo(positionX)
+	local width = UI.seekArea.AbsoluteSize.X
+	if width <= 0 or sound.TimeLength <= 0 then
+		return
+	end
+
+	local ratio = math.clamp((positionX - UI.seekArea.AbsolutePosition.X) / width, 0, 1)
+	sound.TimePosition = ratio * sound.TimeLength
+end
+
+UI.seekArea.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		seeking = true
+		seekTo(input.Position.X)
+	end
+end)
+
+connect(UserInputService.InputChanged, function(input)
+	if seeking and (input.UserInputType == Enum.UserInputType.MouseMovement
+		or input.UserInputType == Enum.UserInputType.Touch) then
+		seekTo(input.Position.X)
+	end
+end)
+
+connect(UserInputService.InputEnded, function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		seeking = false
+	end
+end)
+
+--==================================================
+-- AUDIO PAGE STEPPERS
+--==================================================
+
+makeStepper(1, "ความดัง", function() return volume end, function(v)
+	volume = v
+	applyAudio()
+	saveData()
+end, 0, 10, 0.5, 1)
+
+makeStepper(2, "ความเร็ว", function() return speed end, function(v)
+	speed = v
+	applyAudio()
+end, 0.5, 2, 0.05, 2)
+
+makeStepper(3, "พิทช์ (เสียงสูงต่ำ)", function() return pitch end, function(v)
+	pitch = v
+	applyAudio()
+end, 0.5, 2, 0.05, 2)
+
+makeStepper(4, "เบส", function() return eqLow end, function(v)
+	eqLow = v
+	applyAudio()
+end, -20, 10, 1, 0)
+
+makeStepper(5, "เสียงกลาง", function() return eqMid end, function(v)
+	eqMid = v
+	applyAudio()
+end, -20, 10, 1, 0)
+
+makeStepper(6, "เสียงแหลม", function() return eqHigh end, function(v)
+	eqHigh = v
+	applyAudio()
+end, -20, 10, 1, 0)
+
+UI.resetAudioButton = makeButton(UI.audioScroll, "รีเซ็ตการปรับเสียง", UDim2.new(1, -8, 0, 34), UDim2.fromOffset(0, 0), COLOR_DARK, 16)
+UI.resetAudioButton.LayoutOrder = 7
+
+UI.resetAudioButton.Activated:Connect(function()
+	volume = 2
+	speed = 1
+	pitch = 1
+	eqLow = 0
+	eqMid = 0
+	eqHigh = 0
+	applyAudio()
+
+	for _, refresh in ipairs(audioRefreshers) do
+		refresh()
+	end
+
+	saveData()
+	toast("รีเซ็ตการปรับเสียงแล้ว")
+end)
+
+--==================================================
+-- SEARCH
+--==================================================
+
+local function httpGet(url)
+	local ok, response = pcall(function()
+		return game:HttpGet(url)
+	end)
+	if ok and response then
+		return response
+	end
+
+	local requestFunction = (syn and syn.request) or request or http_request
+	if requestFunction then
+		local ok2, result = pcall(requestFunction, { Url = url, Method = "GET" })
+		if ok2 and result and result.Body then
+			return result.Body
+		end
+	end
+
+	return nil
+end
+
+local function decode(text)
+	local ok, data = pcall(function()
+		return HttpService:JSONDecode(text)
+	end)
+	return ok and data or nil
+end
+
+-- รับ ID จากตัวเลข หรือลิงก์ Roblox
+local function parseAssetId(text)
+	-- ตัวเลขล้วนยาว 6 หลักขึ้นไปถือว่าเป็น ID (สั้นกว่านั้นถือเป็นชื่อเพลง)
+	if text:match("^%d+$") and #text >= 6 then
+		return tonumber(text)
+	end
+
+	local id = text:match("rbxassetid://(%d+)")
+		or text:match("/library/(%d+)")
+		or text:match("/store/asset/(%d+)")
+		or text:match("[?&]id=(%d+)")
+
+	return id and tonumber(id) or nil
+end
+
+local function fetchInfos(ids)
+	local infos = {}
+
+	local body = httpGet("https://apis.roblox.com/toolbox-service/v1/items/details?assetIds=" .. table.concat(ids, ","))
+	local details = body and decode(body)
+
+	if details and details.data then
+		for _, item in ipairs(details.data) do
+			local asset = item.asset
+			if asset and asset.id then
+				local audio = asset.audioDetails or {}
+				local artist = audio.artist
+
+				if not artist or artist == "" then
+					artist = item.creator and item.creator.name or "ไม่ทราบศิลปิน"
+				end
+
+				infos[asset.id] = {
+					id = asset.id,
+					name = asset.name or audio.title or ("เพลง " .. asset.id),
+					artist = artist,
+					duration = tonumber(audio.durationSeconds),
+					hasArtist = audio.artist ~= nil and audio.artist ~= "",
+				}
+			end
+		end
+	end
+
+	return infos
+end
+
+local function looksLikeSong(info)
+	if not onlyRealSongs then
+		return true
+	end
+
+	if not info.hasArtist then
+		return false
+	end
+
+	local lowerName = string.lower(info.name or "")
+	for _, word in ipairs(BLOCKED_WORDS) do
+		if string.find(lowerName, word, 1, true) then
+			return false
+		end
+	end
+
+	return true
+end
+
+local function addResultRow(info)
+	local row = create("TextButton", {
+		Size = UDim2.new(1, -8, 0, 64),
+		BackgroundColor3 = COLOR_DARK,
+		Text = "",
+		AutoButtonColor = true,
+	}, UI.resultsList)
+	rounded(row, 8)
+
+	local thumb = create("ImageLabel", {
+		Size = UDim2.fromOffset(48, 48),
+		Position = UDim2.fromOffset(6, 8),
+		BackgroundColor3 = COLOR_PANEL,
+		ScaleType = Enum.ScaleType.Crop,
+		Image = "rbxthumb://type=Asset&id=" .. info.id .. "&w=150&h=150",
+	}, row)
+	rounded(thumb, 6)
+
+	makeLabel(row, info.name, UDim2.new(1, -122, 0, 22), UDim2.fromOffset(60, 5), 16)
+
+	local subText = info.artist or "-"
+	if info.duration then
+		subText = subText .. "  •  " .. formatTime(info.duration)
+	end
+
+	makeLabel(row, subText, UDim2.new(1, -122, 0, 18), UDim2.fromOffset(60, 26), 14, nil, COLOR_LIGHT)
+	makeLabel(row, "ID: " .. info.id, UDim2.new(1, -122, 0, 16), UDim2.fromOffset(60, 44), 12, nil, COLOR_LIGHT)
+
+	local alreadyAdded = findSong(songKey(info)) ~= nil
+
+	local playNowButton = makeButton(row, "เล่น", UDim2.fromOffset(52, 24), UDim2.new(1, -58, 0, 6), COLOR_MAIN, 14)
+	local addButton = makeButton(
+		row,
+		alreadyAdded and "มีแล้ว" or "เพิ่ม",
+		UDim2.fromOffset(52, 24),
+		UDim2.new(1, -58, 0, 34),
+		alreadyAdded and COLOR_PANEL or COLOR_DARK,
+		14
+	)
+
+	local function playThis()
+		local index = addSong(info)
+		addButton.Text = "มีแล้ว"
+		addButton.BackgroundColor3 = COLOR_PANEL
+		failStreak = 0
+		playIndex(index)
+		toast("กำลังเล่น: " .. info.name)
+	end
+
+	row.Activated:Connect(playThis)
+	playNowButton.Activated:Connect(playThis)
+
+	addButton.Activated:Connect(function()
+		local _, isNew = addSong(info)
+		addButton.Text = "มีแล้ว"
+		addButton.BackgroundColor3 = COLOR_PANEL
+		toast(isNew and "เพิ่มเข้าเพลย์ลิสต์แล้ว" or "มีเพลงนี้อยู่แล้ว")
+	end)
+end
+
+--------------------------------------------------
+-- DOWNLOAD (ลิงก์ไฟล์เสียง / API ของตัวเอง)
+--------------------------------------------------
+
+local function hashString(text)
+	local h1 = 5381
+	local h2 = 52711
+
+	for i = 1, #text do
+		local byte = string.byte(text, i)
+		h1 = (h1 * 33 + byte) % 4294967296
+		h2 = (h2 * 31 + byte) % 4294967296
+	end
+
+	return string.format("%08x%08x", h1, h2)
+end
+
+local function getExtension(url, allowed, default)
+	local clean = url:match("^[^?#]+") or url
+	local ext = clean:match("%.(%w+)$")
+	ext = ext and string.lower(ext)
+
+	if ext and allowed[ext] then
+		return ext
+	end
+
+	return default
+end
+
+-- เช็คหัวไฟล์ว่าเป็นไฟล์เสียง/รูปจริง (กันดาวน์โหลดได้หน้าเว็บแทน)
+local function looksLikeAudio(body, ext)
+	if ext == "ogg" then
+		return string.sub(body, 1, 4) == "OggS"
+	end
+
+	if string.sub(body, 1, 3) == "ID3" then
+		return true
+	end
+
+	local b1, b2 = string.byte(body, 1, 2)
+	return b1 == 0xFF and b2 ~= nil and b2 >= 0xE0
+end
+
+local function looksLikeImage(body)
+	if string.sub(body, 2, 4) == "PNG" then
+		return true
+	end
+
+	local b1, b2 = string.byte(body, 1, 2)
+	return b1 == 0xFF and b2 == 0xD8
+end
+
+-- ดาวน์โหลดไฟล์ลงเครื่อง คืนค่า path (หรือ nil และข้อความผิดพลาด)
+local function downloadFile(url, allowed, defaultExt, isImage)
+	if not canDownload() then
+		return nil, "ตัวรันสคริปต์นี้ไม่รองรับการดาวน์โหลดไฟล์ (ต้องมี writefile และ getcustomasset)"
+	end
+
+	local ext = getExtension(url, allowed, defaultExt)
+	if not ext then
+		return nil, "รองรับเฉพาะไฟล์เสียง .mp3 และ .ogg"
+	end
+
+	local prefix = DOWNLOAD_FOLDER .. "_"
+	if typeof(makefolder) == "function" and typeof(isfolder) == "function" then
+		local ok = pcall(function()
+			if not isfolder(DOWNLOAD_FOLDER) then
+				makefolder(DOWNLOAD_FOLDER)
+			end
+		end)
+		if ok then
+			prefix = DOWNLOAD_FOLDER .. "/"
+		end
+	end
+
+	local path = prefix .. hashString(url) .. "." .. ext
+
+	-- เคยโหลดไว้แล้ว ไม่ต้องโหลดซ้ำ
+	local okExists, exists = pcall(isfile, path)
+	if okExists and exists then
+		return path
+	end
+
+	local body = httpGet(url)
+	if not body then
+		return nil, "ดาวน์โหลดไม่สำเร็จ (เชื่อมต่อเว็บไม่ได้)"
+	end
+
+	local valid
+	if isImage then
+		valid = looksLikeImage(body)
+	else
+		valid = looksLikeAudio(body, ext)
+	end
+
+	if not valid then
+		return nil, isImage and "ไฟล์รูปไม่ถูกต้อง" or "ไฟล์ที่ได้ไม่ใช่ไฟล์เสียง .mp3/.ogg (อาจเป็นหน้าเว็บ)"
+	end
+
+	if not pcall(writefile, path, body) then
+		return nil, "บันทึกไฟล์ไม่ได้"
+	end
+
+	return path
+end
+
+local function nameFromUrl(url)
+	local clean = url:match("^[^?#]+") or url
+	local file = clean:match("([^/]+)$") or ""
+
+	file = file:gsub("%.%w+$", "")
+	file = file:gsub("%%(%x%x)", function(hex)
+		return string.char(tonumber(hex, 16))
+	end)
+	file = file:gsub("[_%-]", " ")
+
+	if file == "" then
+		return "เพลงจากลิงก์"
+	end
+
+	return file
+end
+
+-- หน้าต่างเลือกการทำงานก่อนดาวน์โหลด
+local dialogInfo = nil
+local dialogBusy = false
+local downloadToken = 0
+
+local function closeDialog()
+	downloadToken += 1
+	dialogBusy = false
+	dialogInfo = nil
+	UI.dialog.Visible = false
+end
+
+local function openDownloadDialog(info)
+	downloadToken += 1
+	dialogBusy = false
+	dialogInfo = info
+
+	UI.dialogName.Text = info.name
+
+	if canDownload() then
+		UI.dialogStatus.Text = "เลือกว่าจะทำอะไรกับเพลงนี้"
+	else
+		UI.dialogStatus.Text = "ตัวรันสคริปต์นี้ไม่รองรับการดาวน์โหลดไฟล์ (ต้องมี writefile และ getcustomasset)"
+	end
+
+	UI.dialog.Visible = true
+end
+
+local function startDownload(playAfter)
+	if dialogBusy or not dialogInfo then
+		return
+	end
+
+	if not canDownload() then
+		UI.dialogStatus.Text = "ตัวรันสคริปต์นี้ไม่รองรับการดาวน์โหลดไฟล์ (ต้องมี writefile และ getcustomasset)"
+		return
+	end
+
+	dialogBusy = true
+	downloadToken += 1
+	local token = downloadToken
+	local info = dialogInfo
+
+	-- แสดงจุดหมุนๆ ระหว่างดาวน์โหลด
+	task.spawn(function()
+		local dots = { "", ".", "..", "..." }
+		local step = 0
+
+		while dialogBusy and token == downloadToken do
+			step = step % #dots + 1
+			UI.dialogStatus.Text = "กำลังดาวน์โหลด" .. dots[step]
+			task.wait(0.4)
+		end
+	end)
+
+	task.spawn(function()
+		local path, err = downloadFile(info.audioUrl, ALLOWED_AUDIO, "mp3", false)
+
+		if token ~= downloadToken then
+			return
+		end
+
+		if not path then
+			dialogBusy = false
+			UI.dialogStatus.Text = err or "ดาวน์โหลดไม่สำเร็จ"
+			return
+		end
+
+		-- รูปปก (ถ้าโหลดไม่ได้ ก็ข้ามไป)
+		local thumbPath
+		if info.thumbnail then
+			thumbPath = downloadFile(info.thumbnail, ALLOWED_IMAGE, "jpg", true)
+		end
+
+		if token ~= downloadToken then
+			return
+		end
+
+		dialogBusy = false
+		UI.dialog.Visible = false
+		dialogInfo = nil
+
+		local index = addSong({
+			path = path,
+			url = info.audioUrl,
+			thumbPath = thumbPath,
+			name = info.name,
+			artist = info.artist,
+			duration = info.duration,
+		})
+
+		if playAfter then
+			failStreak = 0
+			playIndex(index)
+			toast("กำลังเล่น: " .. info.name)
+		else
+			toast("ดาวน์โหลดและเพิ่มเข้าเพลย์ลิสต์แล้ว")
+		end
+	end)
+end
+
+UI.dialogAddButton.Activated:Connect(function()
+	startDownload(false)
+end)
+
+UI.dialogPlayButton.Activated:Connect(function()
+	startDownload(true)
+end)
+
+UI.dialogCancelButton.Activated:Connect(closeDialog)
+
+-- แถวผลลัพธ์แบบดาวน์โหลด (จากลิงก์ หรือ API ของตัวเอง)
+local function addDownloadRow(info)
+	local row = create("TextButton", {
+		Size = UDim2.new(1, -8, 0, 64),
+		BackgroundColor3 = COLOR_DARK,
+		Text = "",
+		AutoButtonColor = true,
+	}, UI.resultsList)
+	rounded(row, 8)
+
+	local thumb = create("ImageLabel", {
+		Size = UDim2.fromOffset(48, 48),
+		Position = UDim2.fromOffset(6, 8),
+		BackgroundColor3 = COLOR_PANEL,
+		ScaleType = Enum.ScaleType.Crop,
+		Image = "",
+	}, row)
+	rounded(thumb, 6)
+
+	-- โหลดรูปปกเป็นไฟล์แล้วแสดง
+	if info.thumbnail and canDownload() then
+		task.spawn(function()
+			local path = downloadFile(info.thumbnail, ALLOWED_IMAGE, "jpg", true)
+			if path and thumb.Parent then
+				local asset = getAsset(path)
+				if asset then
+					thumb.Image = asset
+				end
+			end
+		end)
+	end
+
+	makeLabel(row, info.name, UDim2.new(1, -134, 0, 22), UDim2.fromOffset(60, 5), 16)
+
+	local subText = info.artist or "-"
+	if info.duration then
+		subText = subText .. "  •  " .. formatTime(info.duration)
+	end
+
+	makeLabel(row, subText, UDim2.new(1, -134, 0, 18), UDim2.fromOffset(60, 26), 14, nil, COLOR_LIGHT)
+	makeLabel(row, info.audioUrl, UDim2.new(1, -134, 0, 16), UDim2.fromOffset(60, 44), 11, nil, COLOR_LIGHT)
+
+	local downloadButton = makeButton(row, "ดาวน์โหลด", UDim2.fromOffset(62, 30), UDim2.new(1, -68, 0.5, -15), COLOR_MAIN, 13)
+
+	row.Activated:Connect(function()
+		openDownloadDialog(info)
+	end)
+
+	downloadButton.Activated:Connect(function()
+		openDownloadDialog(info)
+	end)
+end
+
+local searchToken = 0
+
+local function runSearch(text)
+	text = text:match("^%s*(.-)%s*$") or ""
+
+	if text == "" then
+		UI.hintLabel.Visible = true
+		UI.hintLabel.Text = "พิมพ์ชื่อเพลง หรือใส่ ID แล้วกดค้นหา"
+		return
+	end
+
+	searchToken += 1
+	local token = searchToken
+
+	clearRows(UI.resultsList)
+	UI.hintLabel.Visible = true
+	UI.hintLabel.Text = "กำลังค้นหา..."
+
+	task.spawn(function()
+		local directId = parseAssetId(text)
+
+		-- วางลิงก์ไฟล์เสียงโดยตรง (ไม่ใช่ลิงก์ Roblox)
+		if not directId and string.lower(text):match("^https?://") then
+			UI.hintLabel.Visible = false
+			addDownloadRow({
+				name = nameFromUrl(text),
+				artist = "ไฟล์เสียงจากลิงก์",
+				audioUrl = text,
+			})
+			return
+		end
+
+		-- ค้นหาจาก API ของตัวเอง
+		if not directId and hasApi and sourceMode == "api" then
+			UI.hintLabel.Text = "กำลังประมวลผล..."
+
+			local apiBody = httpGet(CUSTOM_API_URL .. "/search?q=" .. HttpService:UrlEncode(text))
+			local apiData = apiBody and decode(apiBody)
+
+			if token ~= searchToken then
+				return
+			end
+
+			if not apiBody then
+				UI.hintLabel.Text = "เชื่อมต่อ API ไม่ได้"
+				return
+			end
+
+			if not apiData or type(apiData.results) ~= "table" or #apiData.results == 0 then
+				UI.hintLabel.Text = "ไม่พบเพลง"
+				return
+			end
+
+			local apiShown = 0
+
+			for _, item in ipairs(apiData.results) do
+				if type(item) == "table" and type(item.audioUrl) == "string" then
+					addDownloadRow({
+						name = tostring(item.title or "ไม่มีชื่อ"),
+						artist = tostring(item.artist or "ไม่ทราบศิลปิน"),
+						duration = tonumber(item.duration),
+						thumbnail = type(item.thumbnail) == "string" and item.thumbnail or nil,
+						audioUrl = item.audioUrl,
+					})
+					apiShown += 1
+				end
+			end
+
+			if apiShown == 0 then
+				UI.hintLabel.Text = "ข้อมูลจาก API ไม่ถูกต้อง (ไม่มี audioUrl)"
+			else
+				UI.hintLabel.Visible = false
+				toast("พบ " .. apiShown .. " เพลง")
+			end
+
+			return
+		end
+
+		local ids = {}
+
+		if directId then
+			ids = { directId }
+		else
+			local url = "https://apis.roblox.com/toolbox-service/v1/marketplace/3?num=" .. MAX_SEARCH_RESULTS
+				.. "&keyword=" .. HttpService:UrlEncode(text)
+
+			local body = httpGet(url)
+			local data = body and decode(body)
+
+			if token ~= searchToken then
+				return
+			end
+
+			if not body then
+				UI.hintLabel.Text = "ค้นหาไม่ได้\nตัวรันสคริปต์ไม่รองรับ HTTP หรือไม่มีอินเทอร์เน็ต"
+				return
+			end
+
+			if not data or not data.data or #data.data == 0 then
+				UI.hintLabel.Text = "ไม่พบเพลง"
+				return
+			end
+
+			for _, item in ipairs(data.data) do
+				table.insert(ids, item.id)
+			end
+		end
+
+		local infos = fetchInfos(ids)
+
+		if token ~= searchToken then
+			return
+		end
+
+		local minSeconds = MIN_LENGTH_OPTIONS[minLengthIndex]
+		local shown = 0
+		local hidden = 0
+
+		for _, id in ipairs(ids) do
+			local info = infos[id] or { id = id, name = "เพลง " .. id, artist = "ไม่ทราบศิลปิน" }
+
+			local keep = true
+
+			-- ค้นหาด้วย ID ตรงๆ จะไม่กรอง
+			if not directId then
+				if info.duration and info.duration <= minSeconds then
+					keep = false
+				end
+
+				if not looksLikeSong(info) then
+					keep = false
+				end
+			end
+
+			if keep then
+				addResultRow(info)
+				shown += 1
+			else
+				hidden += 1
+			end
+		end
+
+		if shown == 0 then
+			UI.hintLabel.Visible = true
+			UI.hintLabel.Text = "ไม่พบเพลงที่ตรงตัวกรอง (ซ่อน " .. hidden .. " รายการ)\nลองปิด 'เฉพาะเพลงจริง' หรือลดความยาวขั้นต่ำ"
+		else
+			UI.hintLabel.Visible = false
+			toast("พบ " .. shown .. " เพลง (ซ่อน " .. hidden .. ")")
+		end
+	end)
+end
+
+local function updateFilterButtons()
+	local realText = hasApi and "เพลงจริง" or "เฉพาะเพลงจริง"
+	UI.filterRealButton.Text = realText .. (onlyRealSongs and ": เปิด" or ": ปิด")
+	UI.filterRealButton.BackgroundColor3 = onlyRealSongs and COLOR_MAIN or COLOR_DARK
+
+	if UI.sourceButton then
+		UI.sourceButton.Text = sourceMode == "api" and "แหล่ง: API" or "แหล่ง: Roblox"
+		UI.sourceButton.BackgroundColor3 = sourceMode == "api" and COLOR_MAIN or COLOR_DARK
+	end
+
+	local seconds = MIN_LENGTH_OPTIONS[minLengthIndex]
+	if seconds == 0 then
+		UI.filterLengthButton.Text = "ทุกความยาว"
+		UI.filterLengthButton.BackgroundColor3 = COLOR_DARK
+	else
+		UI.filterLengthButton.Text = "ยาวเกิน " .. seconds .. " วิ"
+		UI.filterLengthButton.BackgroundColor3 = COLOR_MAIN
+	end
+end
+
+--==================================================
+-- PAGES / NAVIGATION
+--==================================================
+
+local function showPage(key)
+	for pageKey, page in pairs(pages) do
+		page.Visible = pageKey == key
+	end
+
+	for _, item in ipairs(NAV_ITEMS) do
+		navButtons[item.key].BackgroundColor3 = item.key == key and COLOR_MAIN or COLOR_DARK
+
+		if item.key == key then
+			UI.pageTitleLabel.Text = item.title
+		end
+	end
+end
+
+--==================================================
+-- LOCK / DRAG
+--==================================================
+
+local DRAG_DISTANCE = 8
+
+local function makeDraggable(target, handle, onTap)
+	local pressed = false
+	local dragStarted = false
+	local dragInput
+	local dragStart
+	local startPosition
+
+	handle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			pressed = true
+			dragStarted = false
+			dragInput = input
+			dragStart = input.Position
+			startPosition = target.Position
+		end
+	end)
+
+	handle.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement
+			or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+
+	handle.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			if pressed and not dragStarted and onTap then
+				onTap()
+			end
+			pressed = false
+			dragStarted = false
+			dragInput = nil
+		end
+	end)
+
+	connect(UserInputService.InputChanged, function(input)
+		if not pressed or locked or input ~= dragInput then
+			return
+		end
+
+		local delta = input.Position - dragStart
+
+		if delta.Magnitude >= DRAG_DISTANCE then
+			dragStarted = true
+		end
+
+		if dragStarted then
+			target.Position = UDim2.new(
+				startPosition.X.Scale,
+				startPosition.X.Offset + delta.X,
+				startPosition.Y.Scale,
+				startPosition.Y.Offset + delta.Y
+			)
+		end
+	end)
+end
+
+--==================================================
+-- EVENTS
+--==================================================
+
+-- เมนูซ้าย
+for _, item in ipairs(NAV_ITEMS) do
+	navButtons[item.key].Activated:Connect(function()
+		showPage(item.key)
+	end)
+end
+
+-- แถบบน
+UI.muteButton.Activated:Connect(function()
+	muted = not muted
+	applyAudio()
+end)
+
+UI.lockButton.Activated:Connect(function()
+	locked = not locked
+	UI.lockButton.Text = locked and "ล็อก" or "ปลดล็อก"
+	UI.lockButton.BackgroundColor3 = locked and COLOR_MAIN or COLOR_DARK
+end)
+
+UI.minButton.Activated:Connect(function()
+	minimized = not minimized
+	body.Visible = not minimized
+	window.Size = UDim2.fromOffset(WINDOW_WIDTH, minimized and TOPBAR_HEIGHT or WINDOW_HEIGHT)
+end)
+
+-- ปิด = ซ่อนหน้าต่าง (เพลงยังเล่นต่อ กด T เพื่อเปิดใหม่)
+UI.closeButton.Activated:Connect(function()
+	window.Visible = false
+end)
+
+-- หน้าหลัก
+UI.homePlayButton.Activated:Connect(function()
+	showPage("player")
+	if not sound.IsPlaying then
+		togglePlay()
+	end
+end)
+
+UI.homeAddButton.Activated:Connect(function()
+	showPage("add")
+end)
+
+-- เครื่องเล่น
+UI.prevButton.Activated:Connect(function()
+	stepSong(-1)
+end)
+
+UI.nextButton.Activated:Connect(function()
+	stepSong(1)
+end)
+
+UI.playButton.Activated:Connect(togglePlay)
+
+UI.repeatButton.Activated:Connect(function()
+	repeatMode = repeatMode % 3 + 1
+	updateModeButtons()
+end)
+
+UI.shuffleButton.Activated:Connect(function()
+	shuffle = not shuffle
+	updateModeButtons()
+end)
+
+UI.copyIdButton.Activated:Connect(function()
+	local song = currentSong()
+	if not song then
+		toast("ยังไม่ได้เลือกเพลง")
+		return
+	end
+
+	-- เพลงจาก Roblox คัดลอก ID / เพลงที่ดาวน์โหลดคัดลอกลิงก์ต้นทาง
+	local value = song.id and tostring(song.id) or song.url
+	if not value then
+		toast("เพลงนี้ไม่มี ID หรือลิงก์")
+		return
+	end
+
+	local label = song.id and "ID" or "ลิงก์"
+
+	local setClipboard = setclipboard or toclipboard
+	if setClipboard then
+		pcall(setClipboard, value)
+		toast("คัดลอก" .. label .. "แล้ว")
+	else
+		toast(label .. ": " .. value .. " (เครื่องนี้คัดลอกไม่ได้)")
+	end
+end)
+
+-- เพลย์ลิสต์ฝั่งขวา
+UI.viewPrevButton.Activated:Connect(switchView)
+UI.viewNextButton.Activated:Connect(switchView)
+
+-- เพิ่มเพลง
+UI.searchButton.Activated:Connect(function()
+	runSearch(UI.searchBox.Text)
+end)
+
+UI.searchBox.FocusLost:Connect(function(enterPressed)
+	if enterPressed then
+		runSearch(UI.searchBox.Text)
+	end
+end)
+
+UI.filterRealButton.Activated:Connect(function()
+	onlyRealSongs = not onlyRealSongs
+	updateFilterButtons()
+
+	if UI.searchBox.Text ~= "" then
+		runSearch(UI.searchBox.Text)
+	end
+end)
+
+if UI.sourceButton then
+	UI.sourceButton.Activated:Connect(function()
+		sourceMode = sourceMode == "api" and "roblox" or "api"
+		updateFilterButtons()
+
+		if UI.searchBox.Text ~= "" then
+			runSearch(UI.searchBox.Text)
+		end
+	end)
+end
+
+UI.filterLengthButton.Activated:Connect(function()
+	minLengthIndex = minLengthIndex % #MIN_LENGTH_OPTIONS + 1
+	updateFilterButtons()
+
+	if UI.searchBox.Text ~= "" then
+		runSearch(UI.searchBox.Text)
+	end
+end)
+
+-- ลากย้ายหน้าต่าง (จับที่แถบบน) และปุ่ม T (เมื่อปลดล็อก)
+makeDraggable(window, UI.topbar, nil)
+
+makeDraggable(UI.toggleGuiButton, UI.toggleGuiButton, function()
+	window.Visible = not window.Visible
+end)
+
+--==================================================
+-- START
+--==================================================
+
+loadData()
+applyAudio()
+updateModeButtons()
+updateFilterButtons()
+refreshPlaylist()
+updateNowPlaying()
+showPage("home")
+
+-- รูปโปรไฟล์ในหน้าหลัก
+task.spawn(function()
+	local ok, image = pcall(function()
+		return Players:GetUserThumbnailAsync(
+			player.UserId,
+			Enum.ThumbnailType.HeadShot,
+			Enum.ThumbnailSize.Size100x100
+		)
+	end)
+
+	if ok and image then
+		UI.avatar.Image = image
+	end
+end)
