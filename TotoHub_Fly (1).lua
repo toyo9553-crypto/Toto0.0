@@ -197,7 +197,7 @@ local POSES = {
 		},
 	},
 	forward = {
-		lean = 35,
+		lean = 60,
 		joints = {
 			Neck = { 28, 0, 0 },
 			Waist = { 6, 0, 0 },
