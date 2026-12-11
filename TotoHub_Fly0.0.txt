@@ -18,6 +18,10 @@ local MIN_SPEED = 10
 local MAX_SPEED = 300
 local SPEED_STEP = 10
 
+-- อนิเมชันตอนบิน (ตัวละคร R15) ใส่เลข ID ของอนิเมชัน ถ้าไม่ต้องการให้ใส่ 0
+local ANIM_IDLE_ID = 419906267 -- ตอนอยู่กับที่
+local ANIM_FORWARD_ID = 419906267 -- ตอนบินไปข้างหน้า (เปลี่ยนเป็น ID ท่าอื่นได้)
+
 -- Blue theme
 local COLOR_BG = Color3.fromRGB(10, 25, 60)
 local COLOR_MAIN = Color3.fromRGB(30, 130, 255)
@@ -160,12 +164,95 @@ style(lockButton, 10)
 -- FLY
 --==================================================
 
+-- อนิเมชัน: idle = อยู่กับที่ / forward = บินไปข้างหน้า
+local animTracks = {}
+local currentAnim
+
+local function stopAnimations()
+	local seen = {}
+
+	for _, track in pairs(animTracks) do
+		if not seen[track] then
+			seen[track] = true
+			pcall(function()
+				track:Stop(0.2)
+				track:Destroy()
+			end)
+		end
+	end
+
+	animTracks = {}
+	currentAnim = nil
+end
+
+local function loadAnimation(humanoid, id)
+	if not id or id == 0 then
+		return nil
+	end
+
+	local animator = humanoid:FindFirstChildOfClass("Animator")
+	if not animator then
+		return nil
+	end
+
+	local animation = Instance.new("Animation")
+	animation.AnimationId = "rbxassetid://" .. id
+
+	local ok, track = pcall(function()
+		return animator:LoadAnimation(animation)
+	end)
+
+	if not ok or not track then
+		return nil
+	end
+
+	track.Priority = Enum.AnimationPriority.Action4
+	track.Looped = true
+
+	return track
+end
+
+local function setAnimation(state)
+	if state == currentAnim then
+		return
+	end
+
+	currentAnim = state
+
+	local target = animTracks[state]
+
+	for _, track in pairs(animTracks) do
+		if track ~= target then
+			track:Stop(0.2)
+		end
+	end
+
+	if target and not target.IsPlaying then
+		target:Play(0.2)
+	end
+end
+
+local function startAnimations(humanoid)
+	stopAnimations()
+
+	animTracks.idle = loadAnimation(humanoid, ANIM_IDLE_ID)
+
+	if ANIM_FORWARD_ID == ANIM_IDLE_ID then
+		animTracks.forward = animTracks.idle
+	else
+		animTracks.forward = loadAnimation(humanoid, ANIM_FORWARD_ID)
+	end
+
+	setAnimation("idle")
+end
+
 local function stopFly()
 	if not flying then
 		return
 	end
 
 	flying = false
+	stopAnimations()
 
 	if flyConnection then
 		flyConnection:Disconnect()
@@ -210,6 +297,7 @@ local function startFly()
 
 	flying = true
 	humanoid.PlatformStand = true
+	startAnimations(humanoid)
 
 	bodyVelocity = create("BodyVelocity", {
 		Name = "FlyVelocity",
@@ -232,6 +320,7 @@ local function startFly()
 
 		local camera = workspace.CurrentCamera
 		local direction = Vector3.zero
+		local forwardInput = false
 
 		-- Mobile joystick
 		local moveDirection = humanoid.MoveDirection
@@ -249,12 +338,17 @@ local function startFly()
 			end
 
 			direction = look * moveDirection:Dot(flatLook) + flatRight * moveDirection:Dot(flatRight)
+
+			if moveDirection:Dot(flatLook) > 0.3 then
+				forwardInput = true
+			end
 		end
 
 		-- PC keyboard
 		if not UserInputService:GetFocusedTextBox() then
 			if UserInputService:IsKeyDown(Enum.KeyCode.W) then
 				direction += camera.CFrame.LookVector
+				forwardInput = true
 			end
 			if UserInputService:IsKeyDown(Enum.KeyCode.S) then
 				direction -= camera.CFrame.LookVector
@@ -280,6 +374,8 @@ local function startFly()
 		end
 
 		bodyGyro.CFrame = camera.CFrame
+
+		setAnimation(forwardInput and "forward" or "idle")
 	end)
 
 	flyButton.Text = "STOP"
