@@ -19,8 +19,8 @@ local MAX_SPEED = 300
 local SPEED_STEP = 10
 
 -- อนิเมชันตอนบิน (ตัวละคร R15) ใส่เลข ID ของอนิเมชัน ถ้าไม่ต้องการให้ใส่ 0
-local ANIM_IDLE_ID = 212109453471900 -- ตอนอยู่กับที่
-local ANIM_FORWARD_ID = 212109453471900 -- ตอนบินไปข้างหน้า (เปลี่ยนเป็น ID ท่าอื่นได้)
+local ANIM_IDLE_ID = 140069019806916 -- ตอนอยู่กับที่
+local ANIM_FORWARD_ID = 140069019806916 -- ตอนบินไปข้างหน้า (เปลี่ยนเป็น ID ท่าอื่นได้)
 
 -- Blue theme
 local COLOR_BG = Color3.fromRGB(10, 25, 60)
