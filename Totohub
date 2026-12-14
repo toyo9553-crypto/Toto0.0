@@ -1,0 +1,628 @@
+-- ==============================
+-- TotoHub - Steal An Egg — Deobf Source (ฟ้า-ม่วง theme)
+
+local function _lph_unpack(t)
+  return table.unpack(t, 1, t.n)
+end
+
+local function _lph_tfill(dst, offset, ...)
+  local tmp = table.pack(...)
+  table.move(tmp, 1, tmp.n, offset + 1, dst)
+end
+
+local function _lph_vappend(dst, offset, src)
+  for i = 1, src.n do
+    dst[offset + i] = src[i]
+  end
+  dst.n = offset + src.n
+end
+
+local function _lph_virt_fn(proto_slot, upval_slot, upval_map, proto_pool, outer_upvals, env)
+  return function(...)
+    error(string.format("[Luraph Virtualized Function] proto_slot=%s upval_slot=%s (in RC4 Part-B bytecode)", tostring(proto_slot), tostring(upval_slot)))
+  end
+end
+
+do
+  local q = getgenv and getgenv() or _G
+  local U = Color3.fromRGB
+  local w = UDim2.fromOffset
+  local u = UDim2.new
+  q.TotoCanvasHold = true
+  local W = game:GetService("CoreGui")
+  pcall(function ()
+    local I = gethui()
+    if typeof(I) == "Instance" then
+      W = I
+    end
+  end)
+  local I = W:FindFirstChild("TotoHubLoading")
+  if I then
+    I:Destroy()
+  end
+  local function I(p, J, x)
+    local V = Instance.new(p)
+    for p, Z in next, x, nil do
+      V[p] = Z
+    end
+    V.Parent = J
+    return V
+  end
+  local function p(J, x)
+    I("UICorner", J, {CornerRadius = UDim.new(x, x == 1 and 0 or 10)})
+  end
+  local J = I("ScreenGui", nil, {Name = "TotoHubLoading", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 1000, ZIndexBehavior = Enum.ZIndexBehavior.Sibling})
+  local x = I("Frame", J, {AnchorPoint = Vector2.new(0.5, 0), Position = u(0.5, 0, 0, 24), Size = w(260, 64), BackgroundColor3 = U(18, 16, 34), BackgroundTransparency = 0.05})
+  p(x, 0)
+  I("UIStroke", x, {Color = U(120, 90, 255), Thickness = 1.5, Transparency = 0.2})
+  local function V(Z, Y, r, t, M, L, y)
+    return I("TextLabel", x, {BackgroundTransparency = 1, Position = w(12, Z), Size = u(1, -24, 0, Y), Font = r, TextSize = t, TextColor3 = M, TextXAlignment = L, Text = y})
+  end
+  local Z, Y = Enum.Font.GothamBold, Enum.TextXAlignment.Left
+  V(8, 18, Z, 15, U(255, 255, 255), Y, "TotoHub")
+  local r = V(8, 18, Z, 15, U(140, 160, 255), Enum.TextXAlignment.Right, "0%")
+  local Z = V(27, 14, Enum.Font.GothamMedium, 12, U(170, 170, 195), Y, "Loading part 1 / 10")
+  Y = I("Frame", x, {Position = w(12, 46), Size = u(1, -24, 0, 8), BackgroundColor3 = U(30, 28, 52)})
+  p(Y, 1)
+  local w = I("Frame", Y, {Size = u(0, 0, 1, 0), BackgroundColor3 = U(255, 255, 255)})
+  p(w, 1)
+  I("UIGradient", w, {Color = ColorSequence.new(U(90, 140, 255), U(160, 90, 255))})
+  J.Parent = W
+  local W, I = "TotoLibrary/SAE_LoadProgress.txt"
+  pcall(function ()
+    if isfile(W) then
+      I = tonumber(readfile(W):match("^(%d+)"))
+    end
+  end)
+  local function p(x)
+    pcall(function ()
+      if not (isfolder("TotoLibrary")) then
+        makefolder("TotoLibrary")
+      end
+      writefile(W, x .. " " .. os.time())
+    end)
+  end
+  p(0)
+  q.TotoHubLoading = os.clock() + 30
+  q.TotoHubLoadStep = function (W)
+    local x = math.clamp(math.floor(tonumber(W) or 0), 0, 10)
+    p(x)
+    pcall(function ()
+      w.Size, r.Text = u(x / 10, 0, 1, 0), x * 10 .. "%"
+      Z.Text = x >= 10 and "Loaded" or "Loading part " .. x + 1 .. " / 10"
+    end)
+    task.wait()
+    if x < 10 then
+      return
+    end
+    q.TotoHubLoadStep = nil
+    q.TotoCanvasHold = nil
+    q.TotoHubLoading = nil
+    if I and I < 10 then
+      pcall(function ()
+        Z.Text, Z.TextColor3 = "Last load stopped at " .. I * 10 .. "% (part " .. I + 1 .. " / 10)", U(255, 170, 90)
+      end)
+      task.delay(8, pcall, J.Destroy, J)
+    else
+      pcall(J.Destroy, J)
+    end
+  end
+end
+
+-- UI ของสคริปครับ
+local TotoLib = (function()
+  local w = {}
+  do
+    local function u(W)
+      return game:GetService(W)
+    end
+    local W = u("TweenService")
+    local I = u("UserInputService")
+    local p = u("RunService")
+    local J = u("HttpService")
+    local x, V = u("GuiService"), Enum
+    local Z = Color3.fromRGB
+    local Y = UDim2.new
+    local r = UDim2.fromScale
+    local t = UDim2.fromOffset
+    local M = Vector2.new
+    local L = UDim.new
+    local y = Z(255, 255, 255)
+    local l = Z(20, 18, 42)
+    local n = Z(140, 160, 255)
+    local B = M(0.5, 0.5)
+    local s = M(0, 0.5)
+    local e = M(1, 0.5)
+    local G = M(0.5, 0)
+    local F = r(0.5, 0.5)
+    local _ = r(0.5, 0)
+    local g = r(1, 1)
+    local H = M(1280, 720)
+    local C = math.floor
+    local R = math.clamp
+    local E = math.max
+    local Q = math.min
+    local b = math.abs
+    local f, P = math.ceil, tostring
+    local c, O = V.SortOrder.LayoutOrder, "rbxasset://fonts/families/GothamSSm.json"
+    local X = Font.new(O, V.FontWeight.ExtraBold, V.FontStyle.Normal)
+    local D = Font.new(O, V.FontWeight.ExtraBold, V.FontStyle.Italic)
+    local h = Font.fromEnum(V.Font.FredokaOne)
+    local function T(...)
+      local z, k = {}, {...}
+      for i, m in ipairs(k) do
+        z[i] = ColorSequenceKeypoint.new(m[1], m[2])
+      end
+      return ColorSequence.new(z)
+    end
+    local z = T({0, y}, {0.486159176, y}, {0.519031167, Z(221, 221, 221)}, {1, Z(236, 236, 236)})
+    local k = T({0, Z(40, 20, 90)}, {1, Z(20, 30, 90)})
+    local i = T({0, Z(120, 180, 255)}, {1, Z(160, 90, 255)})
+    local m = T({0, Z(160, 200, 255)}, {0.0570934266, Z(130, 140, 255)}, {1, Z(120, 80, 255)})
+    local v = T({0, Z(160, 200, 255)}, {0.0155709349, Z(130, 140, 255)}, {1, Z(120, 80, 255)})
+    local a = I.TouchEnabled and not I.KeyboardEnabled and not I.MouseEnabled
+    local j = V.TextXAlignment.Left
+    local A = V.HorizontalAlignment.Center
+    local S = V.TextXAlignment.Right
+    local o = V.EasingStyle.Quart
+    local N = V.EasingStyle.Quint
+    local d = V.ApplyStrokeMode.Contextual
+    local K = V.ApplyStrokeMode.Border
+    local qy, Uy = V.UserInputType, V.UserInputState.Begin
+    local wy = qy.MouseButton1
+    local uy = qy.MouseMovement
+    local Wy, Iy = qy.Touch, {}
+    local function py(Jy, xy)
+      local Vy = Jy:Connect(xy)
+      Iy[#Iy + 1] = Vy
+      return Vy
+    end
+    local function Jy(xy, Vy, Zy)
+      return py(xy:GetPropertyChangedSignal(Vy), Zy)
+    end
+    local xy, Vy, Zy = Z(198, 198, 198), {TextLabel = 1, TextButton = 1, TextBox = 1}, {n = "Name", A = "AnchorPoint", P = "Position", S = "Size", B = "BackgroundColor3", T = "BackgroundTransparency", Z = "ZIndex", O = "LayoutOrder", X = "TextXAlignment", W = "TextWrapped", V = "Visible", C = "ClipsDescendants", R = "Rotation", H = "HorizontalAlignment", Y = "SortOrder", a = "Active", t = "TextTransparency", y = "TextYAlignment", PH = "PlaceholderText", PC3 = "PlaceholderColor3", G = "Padding", x = "Text"}
+    local function Yy(ry, ty)
+      local My = Instance.new(ry)
+      if Vy[ry] then
+        My.BackgroundTransparency = 1
+        My.Text = ""
+      end
+      if ry == "TextButton" then
+        My.AutoButtonColor = false
+      elseif ry == "ImageButton" then
+        My.AutoButtonColor = false
+      end
+      if ry == "TextBox" then
+        My.ClearTextOnFocus = false
+      end
+      if My:IsA("GuiObject") then
+        My.BorderSizePixel = 0
+      end
+      for Vy, ry in next, ty, nil do
+        if type(Vy) == "number" then
+          ry.Parent = My
+        elseif Vy ~= "p" then
+          if Vy ~= "Parent" then
+            My[Zy[Vy] or Vy] = ry
+          end
+        end
+      end
+      My.Parent = ty.p or ty.Parent
+      return My
+    end
+    local function Vy(Zy)
+      return Yy("Frame", Zy)
+    end
+    local function Zy(ry)
+      return Y(1, 0, 0, ry)
+    end
+    local function ry(ty)
+      return Yy("TextButton", ty)
+    end
+    local function ty(My, Ly, yy, ly)
+      local ny = Yy("UIStroke", {Thickness = My, Color = Ly or l, ApplyStrokeMode = yy and d or K, LineJoinMode = V.LineJoinMode.Round, Transparency = ly or 0})
+      pcall(function ()
+        ny.BorderOffset = L(0, 0)
+        ny.BorderStrokePosition = V.BorderStrokePosition.Outer
+        ny.StrokeSizingMode = V.StrokeSizingMode.ScaledSize
+      end)
+      return ny
+    end
+    local function My(Ly, yy)
+      return Yy("UIGradient", {Color = Ly, R = 90, n = yy})
+    end
+    local function Ly(yy)
+      return Yy("UIAspectRatioConstraint", {DominantAxis = yy and V.DominantAxis.Height or V.DominantAxis.Width})
+    end
+    local function yy(ly)
+      ly.FontFace = X
+      ly.TextColor3 = y
+      ly.TextScaled = true
+      ly.LineHeight = 1
+      ty(0.08, l, true).Parent = ly
+      return ly
+    end
+    local function ly(ny, By)
+      ny.FontFace = By
+      ny.TextColor3 = y
+      ny.TextScaled = true
+      ny.LineHeight = 1
+      My(z, "TextStyleGradient").Parent = ny
+      By = ty(0.065, y, true)
+      My(k, "StrokeStyleGradient").Parent = By
+      By.Parent = ny
+      return ny
+    end
+    local function ny(By, sy)
+      local ey = Yy("TextLabel", By)
+      if sy then
+        return ly(ey, sy == true and X or sy)
+      end
+      return yy(ey)
+    end
+    local function ly(By)
+      By.TextTransparency = 0.32
+      local sy = By:FindFirstChildOfClass("UIStroke")
+      sy.Thickness = 0.06
+      sy.Transparency = 0.2
+      return By
+    end
+    local function By(sy, ey, Gy, Fy, _y)
+      local gy = W:Create(sy, TweenInfo.new(Gy or 0.15, Fy or V.EasingStyle.Quad, _y or V.EasingDirection.Out), ey)
+      gy:Play()
+      return gy
+    end
+    local function W(sy, ey, Gy)
+      return By(sy, {BackgroundTransparency = ey}, Gy)
+    end
+    local function sy(ey)
+      local Gy = ey.UserInputType
+      return Gy == wy or Gy == Wy
+    end
+    local function ey(Gy)
+      return M(Gy.Position.X, Gy.Position.Y)
+    end
+    local function Gy(Fy, _y, gy, Hy)
+      local Cy, Ry
+      for Ey, Ey in ipairs(Fy) do
+        py(Ey.InputBegan, function (Fy)
+          if not (Cy) then
+            if Fy.UserInputState == Uy then
+              if sy(Fy) then
+                if _y(Fy) ~= false then
+                  local _y
+                  _y, Cy = Fy.UserInputType == Wy and Fy or nil, true
+                  Ry = _y
+                end
+              end
+            end
+          end
+        end)
+      end
+      local function Fy()
+        Cy = false
+      end
+      local _y, Ey = py(I.InputChanged, function (Qy)
+        if Cy then
+          if Ry and Qy == Ry then
+            gy(Qy)
+          elseif not (Ry) then
+            if Qy.UserInputType == uy then
+              gy(Qy)
+            end
+          end
+        end
+      end), I.InputEnded
+      local function gy(Qy)
+        local by = Cy and (Qy.UserInputType == wy or Qy == Ry)
+        if by then
+          Cy, Ry = false, nil
+          if Hy then
+            Hy()
+          end
+        end
+      end
+      return Fy, _y, py(Ey, gy)
+    end
+    w.errs = {}
+    local function Fy(_y, ...)
+      if _y then
+        local gy, Hy = pcall(_y, ...)
+        if not (gy) then
+          if #w.errs < 50 then
+            w.errs[#w.errs + 1] = P(Hy)
+          end
+        end
+      end
+    end
+    local function _y(gy, Hy, Cy)
+      local Ry, Ey, Qy = Yy("UIScale", {p = gy, n = "InteractionScale"}), false
+      local function by(fy, Py)
+        if Qy then
+          Qy:Cancel()
+        end
+        Qy = By(Ry, {Scale = fy}, Py)
+      end
+      py(gy.MouseEnter, function ()
+        Ey = true
+        by(Hy, 0.1)
+      end)
+      py(gy.MouseLeave, function ()
+        Ey = false
+        by(1, 0.1)
+      end)
+      py(gy.MouseButton1Down, function ()
+        by(Cy, 0.055)
+      end)
+      py(gy.MouseButton1Up, function ()
+        by(Ey and Hy or 1, 0.08)
+      end)
+    end
+    qy, O = setmetatable, {__mode = "k"}
+    local gy = qy({}, O)
+    local function Hy(Cy, Ry)
+      local Ey, Qy = Cy.AbsolutePosition, Cy.AbsoluteSize
+      return Cy.Parent and Cy.Visible and Ry.X >= Ey.X and Ry.X <= Ey.X + Qy.X and Ry.Y >= Ey.Y and Ry.Y <= Ey.Y + Qy.Y
+    end
+    py(I.InputChanged, function (Cy)
+      local Ry = gy[Cy]
+      if Ry then
+        Ry.p = ey(Cy)
+        if (Ry.p - Ry.s).Magnitude > 10 then
+          Ry.x = true
+        end
+      end
+    end)
+    local function Cy(Ry, Ey)
+      Ry.Active = true
+      py(Ry.InputBegan, function (Qy)
+        if Qy.UserInputType == Wy then
+          if Qy.UserInputState == Uy then
+            local by = ey(Qy)
+            gy[Qy] = {b = Ry, s = by, p = by}
+          end
+        end
+      end)
+      py(Ry.Activated, function (Qy)
+        if Qy then
+          if Qy.UserInputType == Wy then
+            local by = gy[Qy]
+            if by then
+              if by.b ~= Ry then
+                return
+              elseif by.x then
+                return
+              elseif not (Hy(Ry, by.p)) then
+                return
+              end
+            else
+              return
+            end
+          end
+        end
+        Fy(Ey)
+      end)
+    end
+    local gy = {}
+    py(p.Heartbeat, function ()
+      if #gy > 0 then
+        local Ry = gy
+        gy = {}
+        for Ey, Ey in ipairs(Ry) do
+          Fy(Ey)
+        end
+      end
+    end)
+    w.q = function (Ry)
+      local Ey = gy
+      Ey[#Ey + 1] = Ry
+    end
+    local function gy(Ry, Ey, Qy, by, fy, Py)
+      local cy, Oy = Vy({p = Ry, n = "Caret", A = B, P = Qy, S = by, T = 1, Z = fy, Ly(true)}), {{0.335355, 45}, {0.664645, -45}}
+      for Ry, Ry in ipairs(Oy) do
+        Vy({p = cy, n = "Arm", A = B, P = r(Ry[1], 0.535355), R = Ry[2], S = r(0.6657, Py or 0.2), B = Ey, Z = fy + 1})
+      end
+      return cy
+    end
+    local function Ry(Ey)
+      local Qy = ry({p = Ey.p, n = Ey.n, A = B, P = Ey.P or F, S = Ey.S, O = Ey.O or 0, Z = Ey.Z or 99})
+      local by = Vy({p = Qy, n = "Main", A = B, P = F, S = r(1, Ey.full and 1 or 0.92), B = Z(30, 25, 70), ty(Ey.full and 0.07 or 0.06)})
+      local fy = Vy({p = by, n = "ColorFrame", A = G, P = _, S = r(1, 0.9), B = y, My(m, "AccentGradient")})
+      local Py, cy = Vy({p = fy, n = "Transparent", A = B, P = F, S = r(0.965, 0.88), B = y, Z = 2, My(v, "AccentGradient")}), ny({p = fy, n = "Label", A = B, P = F, S = Ey.LSize or r(0.94, 0.72), x = Ey.Text, W = Ey.wrap == true, Z = 6}, true)
+      _y(Qy, Ey.h or 1.035, 0.96)
+      return Qy, by, cy, fy, Py
+    end
+    local function Ey(Qy, by, fy, Py, cy, Oy)
+      local Xy = Vy({p = Qy, n = "Switch", A = M(by, 0.5), P = r(fy, 0.5), S = r(Py, cy), B = Z(40, 35, 80), Z = Oy, ty(0.06)})
+      local Qy = Yy("UIGradient", {p = Xy, n = "OFF", Color = ColorSequence.new(l), R = 90, Transparency = NumberSequence.new(0.6)})
+      local by = My(i, "ON")
+      by.Parent = Xy
+      local fy = Vy({p = Xy, n = "Hold", A = B, S = r(0.72, 0.72), B = Z(120, 120, 160), Z = Oy + 2, ty(0.09), Ly(), Vy({n = "Color", A = G, P = _, S = r(1, 0.9), B = y, Z = Oy + 3})})
+      return Xy, function (Py, cy)
+        Qy.Enabled = not Py
+        by.Enabled = Py
+        local Qy = r(Py and 0.72 or 0.28, 0.5)
+        if cy == false then
+          fy.Position = Qy
+        else
+          By(fy, {Position = Qy}, 0.12)
+        end
+      end
+    end
+    w.N = Yy
+    w.tw = By
+    local function Qy(by)
+      return type(by) == "table" and table.clone(by) or by
+    end
+    local function by(fy, Py, cy, Oy)
+      local function Xy(Dy)
+        W(Py, Dy and 0.42 or 0.6, 0.16)
+        By(cy, {Size = r(Dy and 1 or 0, 0.11)}, 0.2, N)
+      end
+      py(fy.Focused, function ()
+        Xy(true)
+      end)
+      py(fy.FocusLost, function ()
+        Xy(false)
+        if Oy then
+          Oy()
+        end
+      end)
+    end
+    local function fy(Py)
+      local cy, Oy = pcall(readfile, Py)
+      return cy and Oy or nil
+    end
+    local function Py(cy, Oy)
+      pcall(writefile, cy, Oy)
+    end
+    local function cy(Oy)
+      if isfolder then
+        if not (isfolder(Oy)) then
+          pcall(makefolder, Oy)
+        end
+      end
+    end
+    local function Oy(Xy)
+      if not (Xy) then
+        return
+      end
+      local Dy, hy = pcall(J.JSONDecode, J, Xy)
+      return Dy and hy or nil
+    end
+    local function Xy(Dy)
+      local hy, Ty = pcall(J.JSONEncode, J, Dy)
+      return hy and Ty or nil
+    end
+    w.dec = Oy
+    w.enc = Xy
+    w.rd = fy
+    w.wr = Py
+    local Dy, hy, Ty = 1000, 3, 12
+    local function zy(ky)
+      if ky <= 0 then
+        return 0
+      end
+      local iy = 10 ^ (C(math.log10(ky)) - 2)
+      return C(ky / iy + 0.5) * iy
+    end
+    local function ky(iy)
+      iy = R(tonumber(iy) or 0, 0, Dy)
+      return iy <= 0 and 0 or zy(10 ^ (hy + (Ty - hy) * iy / Dy))
+    end
+    local function zy(iy)
+      iy = tonumber(iy) or 0
+      if iy <= 0 then
+        return 0
+      end
+      return R(C((math.log10(iy) - hy) / (Ty - hy) * Dy * 100 + 0.5) / 100, 0, Dy)
+    end
+    local function hy(Ty)
+      local iy, my = string.format, Ty >= 100 and "%.0f" or Ty >= 10 and "%.1f"
+      local vy = iy(my or "%.2f", Ty)
+      return if vy:find(".", 1, true) then vy:gsub("0+$", ""):gsub("%.$", "") else vy
+    end
+    local function Ty(iy)
+      local my = ky(iy)
+      if my <= 0 then
+        return "Off"
+      elseif my < 1000000 then
+        return hy(my / 1000) .. " K/s"
+      elseif my < 1000000000 then
+        return hy(my / 1000000) .. " M/s"
+      end
+      return hy(my / 1000000000) .. " B/s"
+    end
+    local function iy(my)
+      local vy = ky(my)
+      if vy <= 0 then
+        return "0"
+      elseif vy < 1000000 then
+        return hy(vy / 1000) .. "k"
+      end
+      return (string.format("%.3f", vy / 1000000):gsub("0+$", ""):gsub("%.$", ""))
+    end
+    local hy = {k = 1000, m = 1000000, b = 1000000000, t = 1000000000000}
+    local function my(vy)
+      vy = P(vy or ""):gsub("[%s,/]", ""):lower():gsub("s$", "")
+      if vy == "" then
+        return 0
+      elseif vy == "off" then
+        return 0
+      end
+      local ay, jy = vy:match("^([%d%.]+)([kmbt]?)$")
+      ay = tonumber(ay)
+      return ay and zy(ay * (hy[jy] or 1000000)) or nil
+    end
+    w.s2v = ky
+    local function hy(zy, vy)
+      local ay, jy, Ay, Sy = C(zy.R * 255 + 0.5), C(zy.G * 255 + 0.5), C(zy.B * 255 + 0.5), P(vy):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+      return ("<font color=\"rgb(%d,%d,%d)\">%s</font>"):format(ay, jy, Ay, Sy)
+    end
+    local zy, vy, ay = {}, {}, {}
+    zy.__index = zy
+    vy.__index = vy
+    ay.__index = ay
+    local jy, Ay, Sy = 1, 1, {}
+    local function oy(Ny)
+      Sy[#Sy + 1] = Ny
+      Ny()
+    end
+    local function Ny(dy)
+      local Ky = Yy("ScreenGui", dy)
+      Ky.Name, Ky.ResetOnSpawn, Ky.IgnoreGuiInset, Ky.ZIndexBehavior = J:GenerateGUID(false):gsub("-", ""):sub(1, 12), false, true, V.ZIndexBehavior.Sibling
+      Ky:SetAttribute("TotoRB", true)
+      return Ky
+    end
+    local function J()
+      local dy = workspace.CurrentCamera
+      local Ky = dy and dy.ViewportSize or H
+      return (Ky.X < 1 or Ky.Y < 1) and H or Ky
+    end
+    local H
+    local function dy()
+      if H then
+        if H.closeDD then
+          H.closeDD()
+        end
+      end
+    end
+    w.Window = function (Ky)
+      local q6 = setmetatable({Tabs = {}, Opts = {}, ByPath = {}, St = {}, open = false, cols = {}, rest = r(0.5, 0.475)}, zy)
+      H = q6
+      local U6 = gethui and gethui() or u("CoreGui")
+      q6.par = U6
+      for u, u in ipairs(U6:GetChildren()) do
+        if u:IsA("ScreenGui") then
+          if u:GetAttribute("TotoRB") then
+            u:Destroy()
+          elseif u:GetAttribute("TotoLibraryOwned") or u.Name == "Settings" or u.Name == "TotoQuickBar" then
+            if u:GetAttribute("TotoScriptOwner") ~= "Joiner" then
+              u:Destroy()
+            end
+          end
+        end
+      end
+      q6.dirP = "TotoLibrary/Games/" .. Ky.Game
+      cy("TotoLibrary")
+      cy("TotoLibrary/Games")
+      cy(q6.dirP)
+      cy(q6.dirP .. "/configs")
+      local u, cy = J(), M()
+      local w6 = M()
+      pcall(function ()
+        cy, w6 = x:GetGuiInset()
+      end)
+      local x, u6 = E(u.X - cy.X - w6.X, 1), E(u.Y - cy.Y - w6.Y, 1)
+      local cy, w6 = 0.45 * x, 0.55 * u6
+      if cy / w6 > 1.34 then
+        cy = w6 * 1.34
+      else
+        w6 = cy / 1.34
+      end
+      if a then
+        u = Q(1.3, x * 0.98 / E(cy, 1), u6 * 0.98 / E(w6, 1))
+        cy, w6 = cy * u, w6 * u
+      else
+      end
+      q6.base = r
