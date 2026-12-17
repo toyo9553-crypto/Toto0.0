@@ -145,9 +145,21 @@ local toggleGuiButton = create("TextButton", {
 	TextColor3 = COLOR_WHITE,
 	Font = Enum.Font.GothamBold,
 	TextScaled = true,
-	Text = "T",
+	Text = LOGO_IMAGE == "" and "T" or "",
 }, gui)
 style(toggleGuiButton, 22)
+
+if LOGO_IMAGE ~= "" then
+	create("ImageLabel", {
+		Name = "Logo",
+		Size = UDim2.new(1, -10, 1, -10),
+		Position = UDim2.fromOffset(5, 5),
+		BackgroundTransparency = 1,
+		ScaleType = Enum.ScaleType.Fit,
+		Image = LOGO_IMAGE,
+		Active = false,
+	}, toggleGuiButton)
+end
 
 -- กรอบรวม (ลากทีเดียวขยับทั้งสองแผง)
 local root = create("Frame", {
@@ -166,26 +178,6 @@ local leftPanel = create("Frame", {
 	BackgroundTransparency = 0.1,
 }, root)
 style(leftPanel, 12)
-
-if LOGO_IMAGE ~= "" then
-	create("ImageLabel", {
-		Name = "Logo",
-		Size = UDim2.fromOffset(150, 30),
-		Position = UDim2.fromOffset(10, 0),
-		BackgroundTransparency = 1,
-		ScaleType = Enum.ScaleType.Fit,
-		Image = LOGO_IMAGE,
-	}, leftPanel)
-else
-	create("TextLabel", {
-		Size = UDim2.new(1, 0, 0, 30),
-		BackgroundTransparency = 1,
-		TextColor3 = COLOR_LIGHT,
-		Font = Enum.Font.GothamBold,
-		TextScaled = true,
-		Text = "TOTO",
-	}, leftPanel)
-end
 
 local drinkButton = makeButton(leftPanel, "กินน้ำ", UDim2.fromOffset(10, 34), UDim2.fromOffset(150, 34), COLOR_MAIN)
 local eatButton = makeButton(leftPanel, "กินหญ้า/เนื้อ", UDim2.fromOffset(10, 72), UDim2.fromOffset(150, 34), COLOR_MAIN)
